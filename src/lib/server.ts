@@ -1,4 +1,6 @@
 import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
+import { cache } from "react";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { isIP } from "node:net";
 import { promisify } from "node:util";
 import { cookies } from "next/headers";
@@ -8,7 +10,7 @@ import { db } from "@/db";
 import { auditLogs, businesses, sessions, staffMembers, users } from "@/db/schema";
 import { can, isStaffRole, type AppRole, type Permission } from "@/lib/roles";
 import { isWithinBusinessHours } from "@/lib/service-config";
-import { logError, warn } from "@/lib/telemetry";
+import { logError, registerLogContextProvider, sanitizeMessage, warn } from "@/lib/telemetry";
 
 const scrypt = promisify(scryptCallback);
 const COOKIE = "savour_session";
@@ -82,12 +84,25 @@ export async function changePassword(userId: string, passwordHash: string, respo
   await db.delete(sessions).where(eq(sessions.userId, userId));
   await createSession(userId, response);
 }
-export async function currentUser() {
+type SessionRecord = {
+  tokenHash: string;
+  activeBusinessId: string | null;
+  user: { id: string; email: string; emailVerified: boolean };
+};
+
+const resolveSession = cache(async (): Promise<SessionRecord | null> => {
   const token = (await cookies()).get(COOKIE)?.value;
   if (!token) return null;
   const tokenHash = sha256(token);
   const now = new Date();
-  const [result] = await db.select({ id: users.id, email: users.email, emailVerifiedAt: users.emailVerifiedAt, createdAt: sessions.createdAt, expiresAt: sessions.expiresAt }).from(sessions)
+  const [result] = await db.select({
+    id: users.id,
+    email: users.email,
+    emailVerifiedAt: users.emailVerifiedAt,
+    createdAt: sessions.createdAt,
+    expiresAt: sessions.expiresAt,
+    activeBusinessId: sessions.activeBusinessId,
+  }).from(sessions)
     .innerJoin(users, eq(sessions.userId, users.id))
     .where(eq(sessions.tokenHash, tokenHash)).limit(1);
   if (!result) return null;
@@ -96,12 +111,20 @@ export async function currentUser() {
     await db.delete(sessions).where(eq(sessions.tokenHash, tokenHash));
     return null;
   }
-  // Slide the idle timeout forward, at most once per renewal window and never past the absolute lifetime.
   if (result.expiresAt.getTime() < now.getTime() + (SESSION_IDLE_SECONDS - SESSION_RENEW_AFTER_SECONDS) * 1000) {
     const expiresAt = new Date(Math.min(now.getTime() + SESSION_IDLE_SECONDS * 1000, absoluteExpiry));
     await db.update(sessions).set({ expiresAt }).where(eq(sessions.tokenHash, tokenHash));
   }
-  return { id: result.id, email: result.email, emailVerified: result.emailVerifiedAt !== null };
+  return {
+    tokenHash,
+    activeBusinessId: result.activeBusinessId,
+    user: { id: result.id, email: result.email, emailVerified: result.emailVerifiedAt !== null },
+  };
+});
+
+export async function currentUser() {
+  const session = await resolveSession();
+  return session?.user ?? null;
 }
 export class ApiError extends Error { constructor(message: string, public status = 400, public code?: string) { super(message); } }
 /** Marks session-expiry 401s so clients can distinguish them from upstream 401s (e.g. a revoked Marketplace token). */
@@ -151,33 +174,33 @@ export async function businessForUser(userId: string, preferredBusinessId?: stri
 
 /** Browser-scoped outlet selection. Never derived from a client-supplied id on ordinary requests. */
 export async function sessionContext() {
-  const token = (await cookies()).get(COOKIE)?.value;
-  if (!token) return null;
-  const tokenHash = sha256(token);
-  const [row] = await db.select({ activeBusinessId: sessions.activeBusinessId })
-    .from(sessions).where(eq(sessions.tokenHash, tokenHash)).limit(1);
-  return row ? { tokenHash, activeBusinessId: row.activeBusinessId } : null;
+  const session = await resolveSession();
+  return session ? { tokenHash: session.tokenHash, activeBusinessId: session.activeBusinessId } : null;
 }
 
 /** Switches only this browser session; the business must already have been authorised by the caller. */
 export async function setActiveBusinessForSession(businessId: string) {
-  const context = await sessionContext();
-  if (!context) throw new ApiError("Please sign in to continue.", 401, "AUTH_REQUIRED");
-  await db.update(sessions).set({ activeBusinessId: businessId }).where(eq(sessions.tokenHash, context.tokenHash));
+  const session = await resolveSession();
+  if (!session) throw new ApiError("Please sign in to continue.", 401, "AUTH_REQUIRED");
+  await db.update(sessions).set({ activeBusinessId: businessId }).where(eq(sessions.tokenHash, session.tokenHash));
 }
 
 export async function requireBusiness(permission?: Permission) {
-  const user = await requireUser();
-  const context = await sessionContext();
-  const found = await businessForUser(user.id, context?.activeBusinessId);
+  const session = await resolveSession();
+  if (!session) throw new ApiError("Please sign in to continue.", 401, "AUTH_REQUIRED");
+  if (verificationRequired() && !session.user.emailVerified) {
+    throw new ApiError("Verify your email before continuing.", 403);
+  }
+  const found = await businessForUser(session.user.id, session.activeBusinessId);
   if (!found) throw new ApiError("Finish setting up your business first.", 404);
   if (permission && !can(found.role, permission)) {
-    await recordAudit({ event: "staff.permission_denied", outcome: "denied", userId: user.id, businessId: found.business.id, detail: { permission, role: found.role } });
+    await recordAudit({ event: "staff.permission_denied", outcome: "denied", userId: session.user.id, businessId: found.business.id, detail: { permission, role: found.role } });
     throw new ApiError("Your role doesn't allow this action.", 403);
   }
-  return { user, business: found.business, role: found.role };
+  return { user: session.user, business: found.business, role: found.role };
 }
 export function sameOrigin(request: NextRequest) {
+  requestContext(request);
   const origin = request.headers.get("origin");
   if (!origin) return;
   let originUrl: URL;
@@ -192,17 +215,36 @@ export function sameOrigin(request: NextRequest) {
   const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
   if (host && originUrl.host !== host) throw new ApiError("Invalid request origin.", 403);
 }
+const VALID_REQUEST_ID = /^[A-Za-z0-9._:-]{1,64}$/;
+const generatedRequestIds = new WeakMap<NextRequest, string>();
+type RequestLogContext = { requestId: string; method: string; path: string; ipHash: string; userAgentHash?: string };
+const requestLogStorage = new AsyncLocalStorage<RequestLogContext>();
+registerLogContextProvider(() => requestLogStorage.getStore());
+
+export function getRequestContext() {
+  return requestLogStorage.getStore();
+}
+
 /** Correlation fields for structured logs and audit rows. Nothing here is a raw header value. */
 function requestContext(request: NextRequest) {
-  const suppliedId = request.headers.get("x-request-id")?.trim().slice(0, 64);
+  const suppliedId = request.headers.get("x-request-id")?.trim() ?? "";
+  const validSuppliedId = VALID_REQUEST_ID.test(suppliedId) ? suppliedId : "";
+  let requestId = validSuppliedId || generatedRequestIds.get(request) || "";
+  if (!requestId) {
+    requestId = randomBytes(12).toString("hex");
+    generatedRequestIds.set(request, requestId);
+  }
   const userAgent = request.headers.get("user-agent") ?? "";
-  return {
-    requestId: suppliedId || randomBytes(12).toString("hex"),
+  const ctx: RequestLogContext = {
+    requestId,
     method: request.method,
     path: request.nextUrl.pathname,
     ipHash: sha256(clientIp(request)),
     ...(userAgent ? { userAgentHash: sha256(userAgent) } : {}),
   };
+  // Make requestId available to downstream logs even when callers don't pass request explicitly.
+  requestLogStorage.enterWith(ctx);
+  return ctx;
 }
 
 /** Only scalar values survive, and secret-looking keys are redacted before persistence. */
@@ -251,10 +293,31 @@ export async function recordAudit({ request, event, outcome, userId, businessId,
   }
 }
 
+const RATE_LIMIT_ERROR_SAMPLE_RATE = 0.1;
 export function fail(error: unknown, request?: NextRequest) {
-  if (error instanceof ApiError) return NextResponse.json({ error: error.message, ...(error.code ? { code: error.code } : {}) }, { status: error.status, headers: error.code === "AUTH_REQUIRED" ? { [AUTH_REQUIRED_HEADER]: "1" } : undefined });
-  logError("api.unhandled_error", error, request ? requestContext(request) : {});
-  return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });
+  const context = request ? requestContext(request) : getRequestContext();
+  const headers = new Headers(error instanceof ApiError && error.code === "AUTH_REQUIRED" ? { [AUTH_REQUIRED_HEADER]: "1" } : undefined);
+  if (context?.requestId) headers.set("x-request-id", context.requestId);
+  if (error instanceof ApiError) {
+    // 429s can be generated by scanners and retries; keep visibility without flooding the drain.
+    if (error.status !== 429 || Math.random() < RATE_LIMIT_ERROR_SAMPLE_RATE) {
+      warn("api.expected_error", {
+        ...(context ?? {}),
+        status: error.status,
+        ...(error.code ? { code: error.code } : {}),
+        message: sanitizeMessage(error.message).slice(0, 300),
+      });
+    }
+    return NextResponse.json(
+      { error: error.message, ...(error.code ? { code: error.code } : {}), ...(context?.requestId ? { requestId: context.requestId } : {}) },
+      { status: error.status, headers },
+    );
+  }
+  logError("api.unhandled_error", error, context ?? {});
+  return NextResponse.json(
+    { error: "Something went wrong. Please try again.", ...(context?.requestId ? { requestId: context.requestId } : {}) },
+    { status: 500, headers },
+  );
 }
 const attempts = new Map<string, { count: number; until: number }>();
 const UPSTASH_URL = (process.env.UPSTASH_REDIS_REST_URL ?? process.env.KV_REST_API_URL ?? "").trim().replace(/\/$/, "");
@@ -303,6 +366,7 @@ async function sharedRateLimit(key: string, windowMs: number) {
   return count;
 }
 export async function rateLimit(request: NextRequest, bucket: string, max = 30, windowMs = 60_000) {
+  requestContext(request);
   const key = `savour:rate:${bucket}:${sha256(clientIp(request))}`;
   if (SHARED_RATE_LIMIT) {
     try {
@@ -326,6 +390,7 @@ export async function rateLimit(request: NextRequest, bucket: string, max = 30, 
   }
 }
 export async function readJson<T = Record<string, any>>(request: NextRequest, maxBytes = 64 * 1024): Promise<T> {
+  requestContext(request);
   const contentType = request.headers.get("content-type");
   if (contentType && !/^application\/json(?:\s*;|$)/i.test(contentType)) throw new ApiError("Send the request body as JSON.", 415);
   const declared = Number(request.headers.get("content-length") ?? "");
