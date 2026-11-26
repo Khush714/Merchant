@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { cachedMerchantReport, CACHED_REPORT_HEADERS } from "@/lib/cache";
 import { getReconciliationReport, runReconciliation } from "@/lib/reconciliation-service";
 import { fail, rateLimit, recordAudit, requireBusiness, sameOrigin } from "@/lib/server";
 
@@ -7,8 +8,12 @@ export const dynamic = "force-dynamic";
 /** Latest persisted order ↔ collection ↔ payout reconciliation report. */
 export async function GET(request: NextRequest) {
   try {
+    await rateLimit(request, "reconciliation-read", 120);
     const { business } = await requireBusiness("settlements.read");
-    return NextResponse.json(await getReconciliationReport(business.id), { headers: { "Cache-Control": "no-store" } });
+    const report = await cachedMerchantReport(
+      "reconciliation", business.id, "default", 20, () => getReconciliationReport(business.id),
+    );
+    return NextResponse.json(report, { headers: CACHED_REPORT_HEADERS });
   } catch (error) { return fail(error, request); }
 }
 

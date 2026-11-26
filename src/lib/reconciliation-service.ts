@@ -12,8 +12,10 @@ import {
   type ReconciliationAttempt, type ReconciliationOrder, type ReconciliationPayout, type ReconciliationSettlement,
 } from "@/lib/reconciliation-core";
 import { ensureSettlementLines } from "@/lib/settlement-lines";
+import { invalidateBusinessReadCachesBestEffort } from "@/lib/cache";
 import { ApiError } from "@/lib/server";
 import type { ReconciliationExceptionRecord, ReconciliationReportDto, ReconciliationRunRecord } from "@/lib/types";
+import { isUuid } from "./validation/primitives.ts";
 
 const MAX_ORDERS = 2_000;
 const MAX_EXCEPTIONS = 500;
@@ -156,13 +158,14 @@ export async function runReconciliation(businessId: string, actorId: string): Pr
     }).where(eq(reconciliationRuns.id, run.id)).returning();
     return finished;
   });
+  await invalidateBusinessReadCachesBestEffort(businessId);
   return getReconciliationReport(businessId).then((current) => ({ ...current, latestRun: runDto(result) }));
 }
 
 export async function resolveReconciliationException(businessId: string, actorId: string, input: {
   id: string; note: string;
 }) {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.id)) throw new ApiError("Exception not found.", 404);
+  if (!isUuid(input.id)) throw new ApiError("Exception not found.", 404);
   const note = typeof input.note === "string" ? input.note.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 200) : "";
   if (!note) throw new ApiError("Add a resolution note.");
   const [row] = await db.update(reconciliationExceptions).set({
@@ -172,6 +175,7 @@ export async function resolveReconciliationException(businessId: string, actorId
     eq(reconciliationExceptions.status, "open"),
   )).returning();
   if (!row) throw new ApiError("Only an open exception can be resolved.", 409);
+  await invalidateBusinessReadCachesBestEffort(businessId);
   return { id: row.id, status: row.status };
 }
 

@@ -16,6 +16,7 @@ function attachmentName(fileName: string) {
 /** The browser only ever receives decrypted bytes from this authenticated proxy. */
 export async function GET(request: NextRequest, { params }: Context) {
   try {
+    await rateLimit(request, "compliance-document-download", 20);
     const { business } = await requireBusiness("compliance.read");
     const { id } = await params;
     const document = await findComplianceDocument(business.id, id);

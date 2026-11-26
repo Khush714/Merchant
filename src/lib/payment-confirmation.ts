@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { orderEvents, orders, paymentAttempts, providerEvents } from "@/db/schema";
+import { recordOrderNotification } from "@/lib/customer-notifications";
 import { ApiError, recordAudit } from "@/lib/server";
 import type { NextRequest } from "next/server";
 
@@ -55,10 +56,12 @@ export async function confirmPaymentAttempt(request: NextRequest, input: {
       payloadHash: hash(`${attempt.id}:${input.actorUserId}:${at.toISOString()}`),
       occurredAt: at, paymentAttemptId: attempt.id, amountPaise: attempt.amountPaise,
     });
-    return { id: attempt.id, orderNumber: order.orderNumber, amountPaise: attempt.amountPaise };
+    return { id: attempt.id, orderId: order.id, orderNumber: order.orderNumber, amountPaise: attempt.amountPaise };
   });
 
+  await recordOrderNotification({ orderId: result.orderId, kind: "payment", detail: "paid" });
   await recordAudit({
+    request,
     event: "payment.confirmed", outcome: "success", userId: input.actorUserId,
     businessId: input.businessId, detail: { attemptId: input.attemptId, orderNumber: result.orderNumber, amountPaise: result.amountPaise },
   });

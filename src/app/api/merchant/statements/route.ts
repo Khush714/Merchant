@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { cachedMerchantReport, CACHED_REPORT_HEADERS } from "@/lib/cache";
 import { ApiError, fail, rateLimit, readJson, recordAudit, requireBusiness, sameOrigin } from "@/lib/server";
 import { generateStatement, listStatements } from "@/lib/statements";
 
@@ -7,8 +8,13 @@ export const dynamic = "force-dynamic";
 /** Immutable merchant-generated statements for closed periods. */
 export async function GET(request: NextRequest) {
   try {
+    await rateLimit(request, "statement-read", 120);
     const { business } = await requireBusiness("settlements.read");
-    return NextResponse.json({ statements: await listStatements(business.id) }, { headers: { "Cache-Control": "no-store" } });
+    const payload = await cachedMerchantReport(
+      "statements", business.id, "default", 20,
+      async () => ({ statements: await listStatements(business.id) }),
+    );
+    return NextResponse.json(payload, { headers: CACHED_REPORT_HEADERS });
   } catch (error) { return fail(error, request); }
 }
 

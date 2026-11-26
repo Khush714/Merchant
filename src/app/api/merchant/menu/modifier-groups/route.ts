@@ -9,11 +9,11 @@ import {
   parseRemoteMenuModifierGroupResponse,
   parseRemoteMenuModifierGroups,
 } from "@/lib/marketplace-bridge";
-import { ApiError, BODY_LIMITS, fail, readJson, requireBusiness, sameOrigin, textValue } from "@/lib/server";
+import { ApiError, BODY_LIMITS, fail, rateLimit, readJson, requireBusiness, sameOrigin, textValue } from "@/lib/server";
 import type { MenuModifierGroup } from "@/lib/types";
+import { isUuid } from "@/lib/validation/primitives";
 
 export const dynamic = "force-dynamic";
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function groupValues(body: Record<string, unknown>) {
   const name = textValue(body.name, 60);
@@ -28,7 +28,7 @@ function groupValues(body: Record<string, unknown>) {
   const options = rawOptions.map((raw) => {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new ApiError("Invalid modifier option.");
     const row = raw as Record<string, unknown>;
-    const id = typeof row.id === "string" && uuid.test(row.id) ? row.id : undefined;
+    const id = typeof row.id === "string" && isUuid(row.id) ? row.id : undefined;
     const optionName = textValue(row.name, 60);
     const priceCents = Number(row.priceCents ?? 0);
     if (!optionName || !Number.isSafeInteger(priceCents) || priceCents < 0 || priceCents > 1_000_000) {
@@ -68,12 +68,13 @@ async function localGroup(businessId: string, id: string): Promise<MenuModifierG
 
 function groupId(value: unknown): string {
   const id = typeof value === "string" ? value : String(value ?? "");
-  if (!uuid.test(id)) throw new ApiError("Invalid modifier group.");
+  if (!isUuid(id)) throw new ApiError("Invalid modifier group.");
   return id;
 }
 
 export async function GET(request: NextRequest) {
   try {
+    await rateLimit(request, "modifier-groups-read", 120);
     const { business } = await requireBusiness("menu.read");
     if (await getMarketplaceLink(business.id)) {
       const remote = await marketplaceFetch(business.id, "/api/integration/merchant/menu/modifier-groups");
@@ -86,7 +87,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    sameOrigin(request); const { business } = await requireBusiness("menu.write"); const body = await readJson(request, BODY_LIMITS.menu);
+    sameOrigin(request); await rateLimit(request, "modifier-groups-write", 30); const { business } = await requireBusiness("menu.write"); const body = await readJson(request, BODY_LIMITS.menu);
     if (await getMarketplaceLink(business.id)) {
       const remote = await marketplaceFetch(business.id, "/api/integration/merchant/menu/modifier-groups", { method: "POST", body: JSON.stringify(body) });
       const group = parseMarketplaceResponse(remote, parseRemoteMenuModifierGroupResponse);
@@ -112,7 +113,7 @@ export async function POST(request: NextRequest) {
 
 export async function PATCH(request: NextRequest) {
   try {
-    sameOrigin(request); const body = await readJson(request, BODY_LIMITS.menu); const { business } = await requireBusiness("menu.write");
+    sameOrigin(request); await rateLimit(request, "modifier-groups-write", 30); const body = await readJson(request, BODY_LIMITS.menu); const { business } = await requireBusiness("menu.write");
     if (await getMarketplaceLink(business.id)) {
       const remote = await marketplaceFetch(business.id, "/api/integration/merchant/menu/modifier-groups", { method: "PATCH", body: JSON.stringify(body) });
       const group = parseMarketplaceResponse(remote, parseRemoteMenuModifierGroupResponse);
@@ -148,7 +149,7 @@ export async function PATCH(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
-    sameOrigin(request); const { business } = await requireBusiness("menu.write"); const body = await readJson(request, BODY_LIMITS.menu);
+    sameOrigin(request); await rateLimit(request, "modifier-groups-write", 30); const { business } = await requireBusiness("menu.write"); const body = await readJson(request, BODY_LIMITS.menu);
     if (await getMarketplaceLink(business.id)) {
       const remote = await marketplaceFetch(business.id, "/api/integration/merchant/menu/modifier-groups", { method: "DELETE", body: JSON.stringify(body) });
       parseMarketplaceResponse(remote, (payload) => payload);

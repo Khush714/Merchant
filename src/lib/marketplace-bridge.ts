@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { businessMarketplaceLinks } from "@/db/schema";
 import { MARKETPLACE_LINK_INVALID } from "@/lib/marketplace-link-status";
-import { MarketplacePayloadError, parseRemotePairing } from "@/lib/marketplace-payload";
+import { MarketplacePayloadError, parseRemoteOrderAction, parseRemotePairing } from "@/lib/marketplace-payload";
 import { ApiError } from "@/lib/server";
 import { isLoopbackUrl } from "@/lib/urls";
 
@@ -22,6 +22,7 @@ export {
   parseRemoteOffer,
   parseRemoteOffers,
   parseRemoteOk,
+  parseRemoteOrderAction,
   parseRemoteOrderMutation,
   parseRemoteOrders,
   parseRemoteRestaurantResponse,
@@ -56,9 +57,47 @@ export function decryptMarketplaceToken(value: string): string {
   }
 }
 
+type MarketplaceLinkRow = typeof businessMarketplaceLinks.$inferSelect;
+type LinkCacheEntry = { value: MarketplaceLinkRow | null; expiresAt: number };
+
+const MARKETPLACE_LINK_TTL_MS = 45_000;
+const MARKETPLACE_LINK_MAX = 500;
+const marketplaceLinkCache = new Map<string, LinkCacheEntry>();
+
+function readMarketplaceLinkCache(businessId: string): MarketplaceLinkRow | null | undefined {
+  const entry = marketplaceLinkCache.get(businessId);
+  if (!entry) return undefined;
+  if (entry.expiresAt <= Date.now()) {
+    marketplaceLinkCache.delete(businessId);
+    return undefined;
+  }
+  // LRU touch
+  marketplaceLinkCache.delete(businessId);
+  marketplaceLinkCache.set(businessId, entry);
+  return entry.value;
+}
+
+function writeMarketplaceLinkCache(businessId: string, value: MarketplaceLinkRow | null) {
+  if (marketplaceLinkCache.has(businessId)) marketplaceLinkCache.delete(businessId);
+  marketplaceLinkCache.set(businessId, { value, expiresAt: Date.now() + MARKETPLACE_LINK_TTL_MS });
+  while (marketplaceLinkCache.size > MARKETPLACE_LINK_MAX) {
+    const oldest = marketplaceLinkCache.keys().next().value;
+    if (!oldest) break;
+    marketplaceLinkCache.delete(oldest);
+  }
+}
+
+export function invalidateMarketplaceLinkCache(businessId: string) {
+  marketplaceLinkCache.delete(businessId);
+}
+
 export async function getMarketplaceLink(businessId: string) {
+  const cached = readMarketplaceLinkCache(businessId);
+  if (cached !== undefined) return cached;
   const [link] = await db.select().from(businessMarketplaceLinks).where(eq(businessMarketplaceLinks.businessId, businessId)).limit(1);
-  return link ?? null;
+  const value = link ?? null;
+  writeMarketplaceLinkCache(businessId, value);
+  return value;
 }
 
 export function marketplaceApiBase(): string {
@@ -98,9 +137,23 @@ export async function marketplaceFetch<T = any>(businessId: string, path: string
       throw new ApiError("Your Marketplace connection is no longer valid. Reconnect this business from Business settings → Marketplace connection.", 401, MARKETPLACE_LINK_INVALID);
     }
     const message = payload && typeof payload.error === "string" ? payload.error : "Marketplace request failed.";
-    throw new ApiError(message, response.status >= 500 ? 502 : response.status);
+    throw new ApiError(String(message).slice(0, 300), response.status >= 500 ? 502 : response.status);
   }
   return payload as T;
+}
+
+/** One authenticated PATCH for every merchant order action. Auth, timeout and 401 handling stay in marketplaceFetch. */
+export async function marketplaceOrderAction(input: {
+  businessId: string;
+  payload: ReturnType<typeof import("@/lib/marketplace-payload").serializeOrderAction>;
+  fallback: { id: string; status?: import("@/lib/types").OrderStatus; fulfilment?: "pickup" | "delivery"; fulfilmentChannel?: import("@/lib/delivery-workflow.ts").FulfilmentChannel };
+}) {
+  const remote = await marketplaceFetch(input.businessId, "/api/integration/merchant/orders", {
+    method: "PATCH",
+    body: JSON.stringify(input.payload),
+    signal: AbortSignal.timeout(10_000),
+  });
+  return parseMarketplaceResponse(remote, (payload) => parseRemoteOrderAction(payload, input.fallback));
 }
 
 /** Every paired response goes through a pure parser; bad upstream shapes become a 502, never empty data. */
@@ -143,6 +196,7 @@ export async function saveMarketplaceLink(input: {
       updatedAt: new Date(),
     },
   });
+  invalidateMarketplaceLinkCache(input.businessId);
 }
 
 export async function pairWithMarketplace(businessId: string, code: string) {

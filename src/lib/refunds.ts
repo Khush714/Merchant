@@ -5,9 +5,11 @@ import { db } from "@/db";
 import {
   orderEvents, orders, paymentAttempts, providerEvents, refunds,
 } from "@/db/schema";
+import { recordOrderNotification } from "@/lib/customer-notifications";
 import { refundPayment } from "@/lib/payment-provider";
 import { ApiError } from "@/lib/server";
 import type { RefundInbox, RefundRecord } from "@/lib/types";
+import { isUuid } from "./validation/primitives.ts";
 
 const OPEN_STATUSES = ["requested", "approved", "processing", "settled"];
 
@@ -50,15 +52,15 @@ export async function listRefunds(businessId: string, canWrite: boolean): Promis
 export async function requestRefund(input: {
   businessId: string; actorId: string; orderId?: unknown; orderNumber?: unknown; amountPaise: unknown; reason: unknown;
 }) {
-  const isUuid = typeof input.orderId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.orderId);
+  const hasUuidOrderId = isUuid(input.orderId);
   const orderNumber = Number(input.orderNumber);
-  if (!isUuid && !Number.isSafeInteger(orderNumber)) throw new ApiError("Choose a valid order.", 404);
+  if (!!hasUuidOrderId && !Number.isSafeInteger(orderNumber)) throw new ApiError("Choose a valid order.", 404);
   const amountPaise = paise(input.amountPaise);
   const reason = clean(input.reason, "Reason", 250, true);
   const result = await db.transaction(async (tx) => {
     const [order] = await tx.select().from(orders).where(and(
       eq(orders.businessId, input.businessId),
-      isUuid ? eq(orders.id, input.orderId as string) : eq(orders.orderNumber, orderNumber),
+      hasUuidOrderId ? eq(orders.id, input.orderId as string) : eq(orders.orderNumber, orderNumber),
     )).limit(1).for("update");
     if (!order) throw new ApiError("Order not found.", 404);
     const attempts = await tx.select().from(paymentAttempts)
@@ -81,7 +83,7 @@ export async function requestRefund(input: {
 export async function reviewRefund(input: {
   businessId: string; actorId: string; refundId: string; action: "approve" | "reject"; note: string;
 }) {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.refundId)) throw new ApiError("Refund not found.", 404);
+  if (!isUuid(input.refundId)) throw new ApiError("Refund not found.", 404);
   const [row] = await db.update(refunds).set({
     status: input.action === "approve" ? "approved" : "rejected",
     reviewedBy: input.actorId, note: clean(input.note, "Note", 200), updatedAt: new Date(),
@@ -94,7 +96,7 @@ export async function reviewRefund(input: {
 
 /** Execute an approved refund. Idempotency keys make a retried gateway call safe. */
 export async function settleRefund(input: { businessId: string; actorId: string; refundId: string; note: string }) {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.refundId)) throw new ApiError("Refund not found.", 404);
+  if (!isUuid(input.refundId)) throw new ApiError("Refund not found.", 404);
   const [current] = await db.select().from(refunds).where(and(
     eq(refunds.id, input.refundId), eq(refunds.businessId, input.businessId),
   )).limit(1);
@@ -143,6 +145,9 @@ export async function settleRefund(input: { businessId: string; actorId: string;
     }).onConflictDoNothing();
     return { id: row.id, status: "settled", providerRefundId: provider.reference };
   });
+  if (result.status === "settled") {
+    await recordOrderNotification({ orderId: current.orderId, kind: "payment", detail: "refunded" });
+  }
   return { ...result, mode: provider.mode, notice: provider.notice };
 }
 

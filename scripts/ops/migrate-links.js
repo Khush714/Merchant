@@ -1,4 +1,8 @@
-﻿const { Pool } = require('pg');
+﻿/**
+ * Historical manual recovery script. Normal deployments use the checked-in
+ * Drizzle/Supabase migration history; this is not part of `npm test` or CI.
+ */
+const { Pool } = require('pg');
 const fs = require('fs');
 
 // Check command line arguments first, then .env.local
@@ -16,7 +20,7 @@ if (!dbUrl && fs.existsSync('.env.local')) {
 }
 
 if (!dbUrl) {
-  console.error("Error: DATABASE_URL not found. Pass it as an argument: node scripts/migrate-links.js \"postgresql://...\"");
+  console.error("Error: DATABASE_URL not found. Pass it as an argument: node scripts/ops/migrate-links.js \"postgresql://...\"");
   process.exit(1);
 }
 

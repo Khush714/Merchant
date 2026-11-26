@@ -8,6 +8,7 @@ export const dynamic = "force-dynamic";
 /** Marketplace remains authoritative; local state is only a masked, labelled mirror. */
 export async function GET(request: NextRequest) {
   try {
+    await rateLimit(request, "compliance-payout-read", 60);
     const { business } = await requireBusiness("compliance.read");
     const payout = await loadPayoutView(business.id);
     return NextResponse.json({ payout }, { headers: { "Cache-Control": "no-store" } });

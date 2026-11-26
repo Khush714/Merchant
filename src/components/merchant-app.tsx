@@ -2,24 +2,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowDownRight, ArrowRight, ArrowUpRight, BadgePercent, Bell, BellRing, Bike, BookOpen, CalendarDays, Check, CheckCircle2, ChefHat, ChevronDown, ChevronLeft, ChevronRight, CircleDollarSign, Clock3, CreditCard, Download, ExternalLink, Headphones, HelpCircle, Home, Info, KeyRound, LayoutGrid, Link2, LogOut, Mail, MapPin, Menu as MenuIcon, MoreHorizontal, PackageCheck, Plus, Search, Settings2, ShieldCheck, ShoppingBag, Sparkles, Star, Store, Trash2, Users, UtensilsCrossed, WifiOff, X } from "lucide-react";
-import { AccountModal, Api401Error, AUTH_EXPIRED_EVENT, api, DecisionModal, FulfilmentModal, MenuModal, ModifierGroupModal, Modal, OfferModal, PasswordModal, SetupModal, type MenuInput, type ModifierGroupInput } from "@/components/dialogs";
+import { ArrowDownRight, ArrowRight, BadgePercent, Bell, BellRing, Bike, BookOpen, CalendarDays, Check, CheckCircle2, ChefHat, ChevronDown, ChevronLeft, ChevronRight, CircleDollarSign, Clock3, CreditCard, Download, ExternalLink, Headphones, HelpCircle, Home, Info, KeyRound, LayoutGrid, Link2, LogOut, Mail, MapPin, Menu as MenuIcon, MoreHorizontal, PackageCheck, Plus, Search, Settings2, ShieldCheck, ShoppingBag, Sparkles, Star, Store, Trash2, Users, UtensilsCrossed, WifiOff, X } from "lucide-react";
+import { AccountModal, Api401Error, AUTH_EXPIRED_EVENT, api, DecisionModal, FulfilmentModal, MenuModal, ModifierGroupModal, Modal, OfferModal, PasswordModal, SetupModal, type ActionConfirmInput, type MenuInput, type ModifierGroupInput } from "@/components/dialogs";
+import { AnalyticsTable, Empty, FeedbackReply, Metric, ReviewReply } from "@/components/merchant-app/common";
+import { demoItemReport, demoRevenue, getNetworkStatus, greeting, initials, operatingHoursLabel, playAlert, subscribeToNetwork } from "@/components/merchant-app/helpers";
+import { useOrderSync } from "@/components/merchant-app/use-order-sync";
 import { PaymentCheckoutModal } from "@/components/payment-checkout";
 import { BusinessSettings } from "@/components/business-settings";
+import { QuickPause } from "@/components/quick-pause";
 import { FinanceTabs, type EarningsTab } from "@/components/finance-tabs";
 import { ServiceSettings } from "@/components/service-settings";
 import { buildAdvancedAnalytics } from "@/lib/analytics-core";
+import { allowedActions, defaultDelivery, localStatusToMarketplace, newIdempotencyKey, nextDeliveryState, nextKitchenStatus, type DeliveryAction } from "@/lib/delivery-workflow.ts";
 import { Compliance } from "@/components/compliance";
 import { OrderCard, statusLabel, timeAgo, type OrderAction } from "@/components/order-card";
 import { demoBusiness, demoMenu, demoModifierGroups, demoOverview, makeDemoOffers, makeDemoOrders } from "@/lib/demo";
 import { MARKETPLACE_LINK_INVALID } from "@/lib/marketplace-link-status";
-import { localItemAnalytics } from "@/lib/item-analytics-core";
 import { buildOrderQuery, matchesOrderStatus, orderParams, orderQueryKey, type CachedOrders, type OrderQuery } from "@/lib/order-query";
 import { discountLabel, isOfferLive } from "@/lib/offers";
 import { PAYMENT_STATE_LABEL } from "@/lib/payment-state";
 import { normalizeRevenueRange, rangeForPreset, revenueRangeLabel, REVENUE_PRESETS, type RevenuePreset, type RevenueRange } from "@/lib/revenue";
+import { closureState } from "@/lib/closure";
 import { can, ROLE_DESCRIPTIONS, ROLE_LABELS, STAFF_ROLES, type AppRole, type Permission, type StaffRole } from "@/lib/roles";
-import { indiaNow, isWithinBusinessHours } from "@/lib/service-config";
+import { isWithinBusinessHours } from "@/lib/service-config";
 import { localReviewThemes } from "@/lib/review-themes";
 import { money, type AdvancedAnalytics, type AuthResponse, type AuthUser, type Business, type BusinessOption, type FeedbackSummary, type ItemAnalytics, type MenuItem, type MenuModifierGroup, type Offer, type OfferInput, type Order, type OrderStatus, type Overview, type PaymentAttempt, type PaymentInbox, type Review, type ReviewInbox, type ReviewTheme, type RevenueSummary, type StaffMember } from "@/lib/types";
 
@@ -41,72 +46,15 @@ const navItems: { id: Page; label: string; icon: typeof Home; permission?: Permi
   { id: "compliance", label: "Compliance", icon: ShieldCheck, permission: "compliance.read" },
   { id: "more", label: "More", icon: LayoutGrid },
 ];
-const filters: { id: Filter; label: string }[] = [{ id: "active", label: "Active" }, { id: "new", label: "New" }, { id: "accepted", label: "Accepted" }, { id: "preparing", label: "Preparing" }, { id: "ready", label: "Ready" }, { id: "out_for_delivery", label: "Out for delivery" }, { id: "completed", label: "Completed" }, { id: "feedback", label: "Feedback" }, { id: "cancelled", label: "Cancelled" }, { id: "all", label: "All" }];
+const filters: { id: Filter; label: string }[] = [{ id: "active", label: "Active" }, { id: "new", label: "New" }, { id: "accepted", label: "Accepted" }, { id: "preparing", label: "Preparing" }, { id: "ready", label: "Ready" }, { id: "out_for_delivery", label: "Old delivery" }, { id: "completed", label: "Completed" }, { id: "feedback", label: "Feedback" }, { id: "cancelled", label: "Cancelled" }, { id: "all", label: "All" }];
 
-function initials(name: string) { return name.split(" ").filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "S"; }
-function operatingHoursLabel(business: Business | null | undefined) {
-  if (!business) return "No schedule set";
-  if (Array.isArray(business.weeklyHours) && business.weeklyHours.length === 7 && business.weeklyHours.some((entry) => entry.enabled)) {
-    const today = business.weeklyHours.find((entry) => entry.day === indiaNow().day);
-    return today?.enabled ? `${today.opensAt} – ${today.closesAt}` : "Closed today";
-  }
-  return business.hoursEnabled ? `${business.opensAt} – ${business.closesAt}` : "No schedule set";
-}
-function playAlert() { try { const audio = new AudioContext(); const oscillator = audio.createOscillator(); const gain = audio.createGain(); oscillator.type = "sine"; oscillator.frequency.value = 740; gain.gain.setValueAtTime(0.08, audio.currentTime); gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.35); oscillator.connect(gain); gain.connect(audio.destination); oscillator.start(); oscillator.stop(audio.currentTime + 0.35); oscillator.onended = () => { void audio.close(); }; } catch { /* Browser sound policies may block playback. */ } }
-function greeting() { const hour = new Date().getHours(); return hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening"; }
-function demoRevenue(orders: Order[], range: RevenueRange): RevenueSummary {
-  const normalized = normalizeRevenueRange(range.from, range.to) ?? { from: null, to: null, fromDate: null, toExclusiveDate: null };
-  const completed = orders.filter((order) => {
-    if (order.status !== "completed") return false;
-    const stamp = new Date(order.updatedAt).getTime();
-    return (!normalized.fromDate || stamp >= normalized.fromDate.getTime())
-      && (!normalized.toExclusiveDate || stamp < normalized.toExclusiveDate.getTime());
-  });
-  return {
-    from: normalized.from,
-    to: normalized.to,
-    grossSales: completed.reduce((sum, order) => sum + order.total, 0),
-    netPaid: 0,
-    completedOrders: completed.length,
-    paidSettlements: 0,
-    currency: "INR",
-  };
-}
-function demoItemReport(orders: Order[], range: RevenueRange): ItemAnalytics {
-  const bounds = normalizeRevenueRange(range.from, range.to) ?? { from: null, to: null, fromDate: null, toExclusiveDate: null };
-  const rows = orders.filter((order) => order.status === "completed").flatMap((order) =>
-    (order.items ?? []).map((item) => ({
-      orderId: order.id,
-      itemId: item.id || null,
-      name: item.name,
-      quantity: item.quantity,
-      unitPrice: item.unitPrice,
-      at: order.updatedAt,
-    })),
-  );
-  return localItemAnalytics(rows, bounds);
-}
-/** How often the open workspace checks Marketplace's cheap change signal. */
-const SIGNAL_INTERVAL_MS = 1500;
-const HIDDEN_RETRY_MS = 5000;
-const MAX_SIGNAL_RETRY_MS = 20000;
-
-function subscribeToNetwork(callback: () => void) {
-  window.addEventListener("online", callback);
-  window.addEventListener("offline", callback);
-  return () => {
-    window.removeEventListener("online", callback);
-    window.removeEventListener("offline", callback);
-  };
-}
-function getNetworkStatus() { return navigator.onLine; }
 
 export default function MerchantApp() {
   const [demo, setDemo] = useState(true), [user, setUser] = useState<User | null>(null), [verificationRequired, setVerificationRequired] = useState(false), [business, setBusiness] = useState<Business | null>(demoBusiness), [role, setRole] = useState<AppRole>("owner"), [businesses, setBusinesses] = useState<BusinessOption[]>([]);
   const [orders, setOrders] = useState<Order[]>(() => makeDemoOrders()), [items, setItems] = useState<MenuItem[]>(demoMenu), [modifierGroups, setModifierGroups] = useState<MenuModifierGroup[]>(demoModifierGroups), [overview, setOverview] = useState<Overview>(emptyOverview), [offers, setOffers] = useState<Offer[]>(() => makeDemoOffers(makeDemoOrders()));
   const [page, setPage] = useState<Page>("home"), [orderFilter, setOrderFilter] = useState<Filter>("active"), [homeFilter, setHomeFilter] = useState<"all" | "new" | "preparing" | "ready" | "out_for_delivery">("all");
   const [search, setSearch] = useState(""), [debouncedSearch, setDebouncedSearch] = useState(""), [from, setFrom] = useState(""), [to, setTo] = useState(""), [orderPage, setOrderPage] = useState(1), [hasMore, setHasMore] = useState(false);
-  const [accountOpen, setAccountOpen] = useState(false), [profileOpen, setProfileOpen] = useState(false), [passwordOpen, setPasswordOpen] = useState(false), [setupOpen, setSetupOpen] = useState(false), [menuDialog, setMenuDialog] = useState<{ item: MenuItem | null } | null>(null), [modifierGroupDialog, setModifierGroupDialog] = useState<{ group: MenuModifierGroup | null } | null>(null), [decision, setDecision] = useState<{ order: Order; action: OrderAction } | null>(null), [fulfilmentDialog, setFulfilmentDialog] = useState<{ order: Order; fulfilment: "pickup" | "delivery" } | null>(null), [fulfilmentBusy, setFulfilmentBusy] = useState(""), [details, setDetails] = useState<Order | null>(null), [notificationsOpen, setNotificationsOpen] = useState(false), [helpOpen, setHelpOpen] = useState(false), [offerDialog, setOfferDialog] = useState<{ offer: Offer | null } | null>(null), [offerFilter, setOfferFilter] = useState<"active" | "archived">("active"), [offerBusy, setOfferBusy] = useState(""), [offersError, setOffersError] = useState(""), [staff, setStaff] = useState<StaffMember[]>([]), [staffEmail, setStaffEmail] = useState(""), [staffRole, setStaffRole] = useState<StaffRole>("server"), [staffBusy, setStaffBusy] = useState(""), [staffError, setStaffError] = useState("");
+  const [accountOpen, setAccountOpen] = useState(false), [profileOpen, setProfileOpen] = useState(false), [passwordOpen, setPasswordOpen] = useState(false), [setupOpen, setSetupOpen] = useState(false), [menuDialog, setMenuDialog] = useState<{ item: MenuItem | null } | null>(null), [modifierGroupDialog, setModifierGroupDialog] = useState<{ group: MenuModifierGroup | null } | null>(null), [decision, setDecision] = useState<{ order: Order; action: DeliveryAction; idempotencyKey: string } | null>(null), [fulfilmentDialog, setFulfilmentDialog] = useState<{ order: Order; fulfilment: "pickup" | "delivery" } | null>(null), [fulfilmentBusy, setFulfilmentBusy] = useState(""), [details, setDetails] = useState<Order | null>(null), [pauseOpen, setPauseOpen] = useState(false), [notificationsOpen, setNotificationsOpen] = useState(false), [helpOpen, setHelpOpen] = useState(false), [offerDialog, setOfferDialog] = useState<{ offer: Offer | null } | null>(null), [offerFilter, setOfferFilter] = useState<"active" | "archived">("active"), [offerBusy, setOfferBusy] = useState(""), [offersError, setOffersError] = useState(""), [staff, setStaff] = useState<StaffMember[]>([]), [staffEmail, setStaffEmail] = useState(""), [staffRole, setStaffRole] = useState<StaffRole>("server"), [staffBusy, setStaffBusy] = useState(""), [staffError, setStaffError] = useState("");
   const online = useSyncExternalStore(subscribeToNetwork, getNetworkStatus, () => true);
   const [syncError, setSyncError] = useState(""), [toast, setToast] = useState(""), [busyStore, setBusyStore] = useState(false), [busyItem, setBusyItem] = useState(""), [busyGroup, setBusyGroup] = useState(""), [dataEpoch, setDataEpoch] = useState(0), [catalogEpoch, setCatalogEpoch] = useState(0), [soundEnabled, setSoundEnabled] = useState(() => typeof window !== "undefined" && localStorage.getItem("savour-sound") === "on"), [notificationPermission, setNotificationPermission] = useState(() => typeof Notification !== "undefined" ? Notification.permission : "default"), [menuError, setMenuError] = useState(""), [resendingVerification, setResendingVerification] = useState(false), [settlementBusy, setSettlementBusy] = useState(false), [feedbackBusy, setFeedbackBusy] = useState(""), [linkInvalid, setLinkInvalid] = useState(false);
   const [earningsTab, setEarningsTab] = useState<EarningsTab>("overview"), [revenuePreset, setRevenuePreset] = useState<RevenuePreset>("1m"), [revenueRange, setRevenueRange] = useState<RevenueRange>(() => rangeForPreset("1m"));
@@ -164,7 +112,7 @@ export default function MerchantApp() {
   }
   async function refreshAfterOutlet() {
     try { activate(await api<AuthData>("/api/auth"), false); }
-    catch { setToast("Outlet created. Refresh to see it."); }
+    catch { setToast("Outlet was created, but the refresh failed. Please reload to see it."); }
   }
   // Proactively check the pairing token so a dead link is obvious before any sync call fails.
   const checkLink = useCallback(async () => {
@@ -208,136 +156,11 @@ export default function MerchantApp() {
     window.addEventListener("savour-marketplace-link-changed", refreshAfterLinkChange);
     return () => window.removeEventListener("savour-marketplace-link-changed", refreshAfterLinkChange);
   }, [checkLink]);
-  useEffect(() => {
-    if (demo || !business?.id || linkInvalid) return;
-    let stopped = false, failures = 0, checking = false, forceNext = true, pendingForce = false, prefetched = false;
-    let timer: ReturnType<typeof setTimeout>;
-    let inFlight: AbortController | null = null;
-    let inFlightKey = "";
-
-    // Only the query on screen writes to visible state. Every other result warms
-    // the cache, so the first click on another tab is a zero-request render.
-    const writeOrders = (key: string, result: CachedOrders) => {
-      orderCacheRef.current.set(key, result);
-      if (orderQueryKey(orderQueryRef.current) === key) {
-        setOrders(result.orders);
-        setHasMore(result.hasMore);
-      }
-    };
-
-    const prefetchFilters = async () => {
-      for (const status of ["all", "new", "accepted", "preparing", "ready", "out_for_delivery", "completed", "feedback", "cancelled"]) {
-        if (stopped) return;
-        const query: OrderQuery = { status, page: 1, search: "", from: "", to: "" };
-        const key = orderQueryKey(query);
-        if (orderCacheRef.current.has(key)) continue;
-        try {
-          const data = await api<{ orders: Order[]; hasMore: boolean }>(`/api/merchant/orders?${orderParams(query)}`);
-          if (!stopped) orderCacheRef.current.set(key, data);
-        } catch { /* Best effort: opening the tab revalidates it directly. */ }
-      }
-    };
-
-    const loadNow = (force = false) => {
-      if (stopped || !navigator.onLine || document.hidden) { pendingForce = true; return; }
-      const query = orderQueryRef.current;
-      const key = orderQueryKey(query);
-      if (inFlight && inFlightKey === key && !force) { pendingForce = true; return; }
-      if (inFlight) inFlight.abort();
-      const controller = new AbortController();
-      inFlight = controller;
-      inFlightKey = key;
-      Promise.all([
-        api<{ business: Business; overview: Overview }>("/api/merchant/overview", { signal: controller.signal }),
-        api<{ orders: Order[]; hasMore: boolean }>(`/api/merchant/orders?${orderParams(query)}`, { signal: controller.signal }),
-      ]).then(([overviewData, orderData]) => {
-        if (stopped) return;
-        const newCount = overviewData.overview.counts.new;
-        if (lastNewCount.current !== null && (newCount > lastNewCount.current || (newCount === lastNewCount.current && newCount > 0 && lastNewId.current && overviewData.overview.latestNewOrderId && lastNewId.current !== overviewData.overview.latestNewOrderId))) {
-          setToast("A new order needs your attention.");
-          if (soundEnabled) playAlert();
-          if ("Notification" in window && Notification.permission === "granted") { try { new Notification("New order on Savour", { body: "Open your workspace to review it." }); } catch { /* Notifications may be unavailable in this browser. */ } }
-        }
-        const nextFeedback = overviewData.overview.feedback;
-        if (nextFeedback) {
-          const counts = { reviewCount: nextFeedback.reviewCount, pendingReplies: nextFeedback.pendingReplies };
-          const previousCounts = reviewCountsRef.current;
-          if (!previousCounts || previousCounts.reviewCount !== counts.reviewCount || previousCounts.pendingReplies !== counts.pendingReplies) setFeedbackRefreshKey((n) => n + 1);
-          reviewCountsRef.current = counts;
-        }
-        lastNewCount.current = newCount; lastNewId.current = overviewData.overview.latestNewOrderId || null;
-        setBusiness((current) => current && current.id === overviewData.business.id && (!current.updatedAt || (overviewData.business.updatedAt && new Date(overviewData.business.updatedAt).getTime() >= new Date(current.updatedAt).getTime())) ? overviewData.business : current);
-        setOverview(overviewData.overview);
-        writeOrders(key, { orders: orderData.orders, hasMore: orderData.hasMore });
-        setSyncError(""); failures = 0;
-        if (!prefetched) { prefetched = true; void prefetchFilters(); }
-      }).catch((error) => {
-        if (stopped || controller.signal.aborted) return;
-        if (error instanceof Api401Error) {
-          if (error.code === MARKETPLACE_LINK_INVALID) setLinkInvalid(true);
-          if (!error.sessionExpired) setSyncError(error.message);
-          return;
-        }
-        failures++; forceNext = true; setSyncError("Couldn’t sync the latest data. We’ll retry automatically.");
-      }).finally(() => {
-        if (inFlight !== controller) return;
-        inFlight = null;
-        if (pendingForce && !stopped) { pendingForce = false; loadNow(); }
-      });
-    };
-    loadOrdersRef.current = loadNow;
-
-    const check = async () => {
-      if (stopped) return;
-      if (checking) { pendingForce = true; return; }
-      if (!navigator.onLine || document.hidden) { timer = setTimeout(check, HIDDEN_RETRY_MS); return; }
-      checking = true;
-      let stopPolling = false;
-      try {
-        const signal = await api<{ ok: true; orders: string; feedback: string }>("/api/merchant/changes");
-        if (stopped) return;
-        const previous = versionRef.current;
-        const changed = !previous || previous.orders !== signal.orders || previous.feedback !== signal.feedback;
-        versionRef.current = { orders: signal.orders, feedback: signal.feedback };
-        const shouldLoad = changed || forceNext || pendingForce;
-        forceNext = false; pendingForce = false;
-        if (shouldLoad) loadNow();
-      } catch (error) {
-        if (stopped) return;
-        if (error instanceof Api401Error) {
-          if (error.code === MARKETPLACE_LINK_INVALID) setLinkInvalid(true);
-          if (!error.sessionExpired) setSyncError(error.message);
-          stopPolling = true;
-        } else {
-          failures++; setSyncError("Couldn’t sync the latest data. We’ll retry automatically.");
-        }
-      } finally { checking = false; }
-      if (!stopped && !stopPolling) timer = setTimeout(check, Math.min(SIGNAL_INTERVAL_MS * 2 ** failures, MAX_SIGNAL_RETRY_MS));
-    };
-
-    // Coming back to the tab, regaining the network, or reconnecting a listing
-    // must not wait for the next interval — refresh on the next frame.
-    const refreshNow = () => {
-      if (stopped) return;
-      forceNext = true;
-      clearTimeout(timer);
-      if (inFlight) { inFlight.abort(); inFlight = null; }
-      void check();
-    };
-    const onVisibility = () => { if (!document.hidden) refreshNow(); };
-    document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("focus", refreshNow);
-    window.addEventListener("savour-marketplace-link-changed", refreshNow);
-    void check();
-    return () => {
-      stopped = true; clearTimeout(timer);
-      if (inFlight) inFlight.abort();
-      loadOrdersRef.current = null;
-      document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("focus", refreshNow);
-      window.removeEventListener("savour-marketplace-link-changed", refreshNow);
-    };
-  }, [demo, business?.id, soundEnabled, online, linkInvalid]);
+  useOrderSync({
+    demo, businessId: business?.id, soundEnabled, online, linkInvalid,
+    lastNewCount, lastNewId, versionRef, reviewCountsRef, orderQueryRef, orderCacheRef, loadOrdersRef,
+    setBusiness, setFeedbackRefreshKey, setHasMore, setLinkInvalid, setOrders, setOverview, setSyncError, setToast,
+  });
 
   const vendor = business?.type === "vendor";
   const stats = demo ? demoOverview(orders) : overview;
@@ -465,7 +288,16 @@ export default function MerchantApp() {
     return () => { active = false; };
   }, [demo, business?.id, role, dataEpoch]);
   const activeCount = stats.counts.new + stats.counts.accepted + stats.counts.preparing + stats.counts.ready + stats.counts.out_for_delivery;
-  const accepting = !!business && business.approvalStatus === "approved" && business.isOpen && (demo || isWithinBusinessHours(business));
+  const pauseState = business ? closureState(business) : null;
+  const timedPauseActive = pauseState?.source === "pause";
+  const accepting = !!business && !!pauseState && business.approvalStatus === "approved" && !pauseState.closed && (demo || isWithinBusinessHours(business));
+  const offlineDetail = pauseState?.closed
+    ? `${pauseState.reason || "Paused"}${pauseState.until ? ` · reopens ${new Date(pauseState.until).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} IST` : ""}. Orders already in your queue are unaffected.`
+    : business && !isWithinBusinessHours(business)
+      ? "Outside your scheduled hours. Customers see the store as offline."
+      : business && !business.isOpen
+        ? "Your store switch is off. Customers see the store as offline."
+        : "Customers see the store as offline. Check your hours or resume orders.";
   const filteredOrders = useMemo(() => {
     let result = orders;
     if (demo && page === "orders") {
@@ -517,34 +349,17 @@ export default function MerchantApp() {
   }
   async function toggleStore() {
     if (!business || busyStore) return;
+    if (timedPauseActive) { setToast("New orders are paused. Resume the pause before changing availability."); return; }
     if (business.isOpen && activeCount > 0 && !window.confirm(`You have ${activeCount} active order${activeCount === 1 ? "" : "s"}. Closing stops new orders but does not cancel existing ones. Continue?`)) return;
     setBusyStore(true);
     try { if (demo) setBusiness({ ...business, isOpen: !business.isOpen }); else { const data = await api<{ business: Business }>("/api/merchant/business", { method: "PATCH", body: JSON.stringify({ action: "availability", isOpen: !business.isOpen }) }); setBusiness(data.business); } setToast(business.isOpen ? "Store closed to new orders." : "Store availability updated."); }
     catch (err) { setToast(err instanceof Error ? err.message : "Could not update store."); } finally { setBusyStore(false); }
   }
-  async function confirmOrder(prepMinutes: number, reason: string) {
+  async function confirmOrder(input: ActionConfirmInput) {
     if (!decision) return;
-    const { order, action } = decision;
-    const cancellation = action === "rejected" || action === "cancelled";
-    const patch = { prepMinutes: action === "accepted" ? prepMinutes : order.prepMinutes, rejectionReason: cancellation ? reason : order.rejectionReason };
-    const rollback = { prepMinutes: order.prepMinutes, rejectionReason: order.rejectionReason };
-    if (demo) { applyOrderLocally(order, action as OrderStatus, patch); setToast(`Sample order #${order.orderNumber} updated.`); return; }
-    applyOrderLocally(order, action as OrderStatus, patch);
-    try {
-      if (cancellation) {
-        // Reject and cancel both go through the ledger service: paired outlets are sent upstream.
-        const result = await api<{ status: string; notice: string; refundRequested: boolean }>(`/api/merchant/orders/${order.id}/cancel`, {
-          method: "POST", body: JSON.stringify({ expectedStatus: order.status, nextStatus: action, reason }),
-        });
-        applyOrderLocally(order, (result.status as OrderStatus) || action as OrderStatus, patch);
-        setToast(result.notice || `Order #${order.orderNumber} ${action === "rejected" ? "rejected" : "cancelled"}.`);
-      } else {
-        await api("/api/merchant/orders", { method: "PATCH", body: JSON.stringify({ id: order.id, expectedStatus: order.status, nextStatus: action, prepMinutes, reason }) });
-        setToast(`Order #${order.orderNumber} updated.`);
-      }
-      revalidateOrders();
-      setDataEpoch((n) => n + 1);
-    } catch (error) { applyOrderLocally(order, order.status, rollback); revalidateOrders(); throw error; }
+    const { order, action, idempotencyKey } = decision;
+    await runOrderAction(order, action, { ...input, idempotencyKey });
+    setDecision(null);
   }
   async function changeFulfilment(order: Order, fulfilment: "pickup" | "delivery", addressText?: string) {
     setFulfilmentBusy(order.id);
@@ -556,7 +371,7 @@ export default function MerchantApp() {
         setToast(`Sample order #${order.orderNumber} switched to ${fulfilment}.`);
         return;
       }
-      const data = await api<{ order: Partial<Order> }>("/api/merchant/orders", { method: "PATCH", body: JSON.stringify({ id: order.id, fulfilment, ...(addressText ? { addressText } : {}) }) });
+      const data = await api<{ order: Partial<Order> }>("/api/merchant/orders", { method: "PATCH", body: JSON.stringify({ id: order.id, fulfilment, fulfilmentChannel: order.fulfilmentChannel, ...(addressText ? { addressText } : {}) }) });
       const returnedFulfilment = data.order.fulfilment === "pickup" || data.order.fulfilment === "delivery" ? data.order.fulfilment : fulfilment;
       const nextAddress = typeof data.order.deliveryAddress === "string" ? data.order.deliveryAddress : addressText || order.deliveryAddress;
       setOrders((current) => current.map((o) => o.id === order.id ? { ...o, fulfilment: returnedFulfilment, deliveryAddress: nextAddress, updatedAt: data.order.updatedAt || new Date().toISOString() } : o));
@@ -571,6 +386,7 @@ export default function MerchantApp() {
     }
   }
   function handleFulfilmentChange(order: Order, fulfilment: "pickup" | "delivery") {
+    if (order.fulfilmentChannel === "POS") { setToast("This order is managed by the point of sale."); return; }
     if (fulfilment === order.fulfilment) return;
     if (fulfilment === "delivery" && !order.deliveryAddress.trim()) { setFulfilmentDialog({ order, fulfilment }); return; }
     void changeFulfilment(order, fulfilment).catch((error) => setToast(error instanceof Error ? error.message : "Could not update fulfilment."));
@@ -595,34 +411,101 @@ export default function MerchantApp() {
       setOrders((current) => current.filter((o) => o.id !== order.id));
     }
   }
-  async function handleOrderAction(order: Order, action: OrderAction) {
-    // Accept needs a prep time and reject needs a reason; both use the small dialog.
-    if (action === "rejected" || action === "cancelled" || action === "accepted") { setDecision({ order, action }); return; }
-    if (actionBusyRef.current.has(order.id) || order.status === action) return;
+
+  async function runOrderAction(order: Order, action: DeliveryAction, options: ActionConfirmInput & { idempotencyKey: string }) {
+    if (order.fulfilmentChannel === "POS") {
+      setToast("This order is managed by the point of sale.");
+      return;
+    }
+    if (actionBusyRef.current.has(order.id)) return;
     actionBusyRef.current.add(order.id);
     setActionBusy((current) => ({ ...current, [order.id]: true }));
-    // Update the UI first so the status changes on the very next frame, before the network round-trip.
-    // Local delivery orders go straight to out-for-delivery when marked ready.
     const previousStatus = order.status;
-    const prepMinutes = order.prepMinutes ?? 20;
-    const localStatus: OrderStatus = action === "ready" && order.fulfilment === "delivery" ? "out_for_delivery" : action as OrderStatus;
-    applyOrderLocally(order, localStatus);
+    const currentDelivery = order.delivery ?? defaultDelivery(order);
+    const optimisticStatus = nextKitchenStatus(action, order.status, order.fulfilment) ?? order.status;
+    const optimisticState = nextDeliveryState(action, currentDelivery.state, order.fulfilment) ?? currentDelivery.state;
+    const stamp = new Date().toISOString();
+    const optimisticDelivery = {
+      ...currentDelivery,
+      state: optimisticState,
+      reference: action === "RECORD_BOOKING" && options.reference ? options.reference : currentDelivery.reference,
+      recordedAt: action === "RECORD_BOOKING" ? stamp : currentDelivery.recordedAt,
+      pickupConfirmedAt: action === "CONFIRM_PICKUP" ? stamp : currentDelivery.pickupConfirmedAt,
+      deliveredAt: action === "CONFIRM_DELIVERY" ? stamp : currentDelivery.deliveredAt,
+    };
+    const cancellation = action === "REJECT" || action === "CANCEL";
+    const patch: Partial<Order> = {
+      delivery: optimisticDelivery,
+      allowedActions: allowedActions({ status: optimisticStatus, fulfilment: order.fulfilment, delivery: optimisticDelivery, fulfilmentChannel: order.fulfilmentChannel }),
+      ...(options.prepMinutes === undefined ? {} : { prepMinutes: options.prepMinutes }),
+      ...(cancellation && options.reason ? { rejectionReason: options.reason } : {}),
+    };
+    applyOrderLocally(order, optimisticStatus, patch);
     try {
-      if (demo) { setToast(localStatus === "out_for_delivery" ? `Sample order #${order.orderNumber} is out for delivery.` : `Sample order #${order.orderNumber} updated.`); return; }
-      const data = await api<{ order?: Partial<Order> }>("/api/merchant/orders", { method: "PATCH", body: JSON.stringify({ id: order.id, expectedStatus: previousStatus, nextStatus: action, prepMinutes }) });
-      const serverStatus = (data.order?.status as OrderStatus) || localStatus;
-      applyOrderLocally(order, serverStatus, data.order?.updatedAt ? { updatedAt: data.order.updatedAt } : {});
-      setToast(serverStatus === "out_for_delivery" ? `Order #${order.orderNumber} is out for delivery.` : `Order #${order.orderNumber} updated.`);
+      if (demo) {
+        setToast(`Sample order #${order.orderNumber} updated.`);
+        return;
+      }
+      if (cancellation) {
+        const result = await api<{ status: string; notice: string; refundRequested: boolean }>(`/api/merchant/orders/${order.id}/cancel`, {
+          method: "POST",
+          body: JSON.stringify({
+            expectedStatus: order.status,
+            nextStatus: action === "REJECT" ? "rejected" : "cancelled",
+            reason: options.reason ?? "",
+            idempotencyKey: options.idempotencyKey,
+            fulfilmentChannel: order.fulfilmentChannel,
+          }),
+        });
+        applyOrderLocally(order, (result.status as OrderStatus) || optimisticStatus, patch);
+        setToast(result.notice || `Order #${order.orderNumber} updated.`);
+      } else {
+        const data = await api<{ order?: Partial<Order> }>("/api/merchant/orders", {
+          method: "PATCH",
+          body: JSON.stringify({
+            id: order.id,
+            orderCode: order.id,
+            expectedStatus: localStatusToMarketplace(order.status),
+            fulfilment: order.fulfilment,
+            fulfilmentChannel: order.fulfilmentChannel,
+            action,
+            idempotencyKey: options.idempotencyKey,
+            reference: options.reference,
+            prepMinutes: options.prepMinutes,
+            reason: options.reason,
+            occurredAt: stamp,
+          }),
+        });
+        const merged: Order = { ...order, ...patch, ...data.order, status: (data.order?.status as OrderStatus) ?? optimisticStatus };
+        applyOrderLocally(order, merged.status, merged);
+        setToast(`Order #${order.orderNumber} updated.`);
+      }
       revalidateOrders();
+      setDataEpoch((n) => n + 1);
     } catch (error) {
-      // Put the order back to its previous state if the server rejects the change.
-      applyOrderLocally(order, previousStatus, { prepMinutes: order.prepMinutes, rejectionReason: order.rejectionReason });
-      setToast(error instanceof Error ? error.message : "Could not update order.");
+      applyOrderLocally(order, previousStatus, {
+        prepMinutes: order.prepMinutes,
+        rejectionReason: order.rejectionReason,
+        delivery: order.delivery,
+        allowedActions: order.allowedActions,
+      });
       revalidateOrders();
+      throw error;
     } finally {
       actionBusyRef.current.delete(order.id);
       setActionBusy((current) => { const next = { ...current }; delete next[order.id]; return next; });
     }
+  }
+
+  async function handleOrderAction(order: Order, action: OrderAction) {
+    if (actionBusyRef.current.has(order.id)) return;
+    // These actions need one extra, bounded input; the modal keeps the same key for retries.
+    if (action === "ACCEPT" || action === "REJECT" || action === "CANCEL" || action === "RECORD_BOOKING") {
+      setDecision({ order, action, idempotencyKey: newIdempotencyKey() });
+      return;
+    }
+    try { await runOrderAction(order, action, { idempotencyKey: newIdempotencyKey() }); }
+    catch (error) { setToast(error instanceof Error ? error.message : "Could not update order."); }
   }
   async function saveMenu(input: MenuInput, id?: string) {
     if (demo) { if (id) setItems((current) => current.map((item) => item.id === id ? { ...item, ...input } : item)); else setItems((current) => [...current, { ...input, id: `demo-${Date.now()}`, businessId: "demo", available: true, archived: false }]); setToast("Sample menu updated."); return; }
@@ -664,13 +547,29 @@ export default function MerchantApp() {
     if (!business) return;
     if (demo) {
       if (payload.action === "closure") {
-        setBusiness({ ...business, isOpen: payload.closed === false ? true : business.isOpen, closureReason: String(payload.reason ?? ""), closureUntil: String(payload.until ?? "") || null });
+        const closing = payload.closed === true;
+        const until = closing && payload.minutes !== undefined
+          ? new Date(Date.now() + Number(payload.minutes) * 60_000).toISOString()
+          : null;
+        setBusiness({ ...business, isOpen: business.isOpen, closureReason: closing ? String(payload.reason ?? "") : "", closureUntil: until });
       } else if (payload.action === "leaves") {
         setBusiness({ ...business, scheduledLeaves: payload.leaves as Business["scheduledLeaves"] });
       } else setBusiness({ ...business, ...payload } as Business);
       return;
     }
     const data = await api<{ business: Business }>("/api/merchant/business", { method: "PATCH", body: JSON.stringify(payload) }); setBusiness(data.business);
+  }
+  async function runQuickPause(payload: Record<string, unknown>) {
+    if (!business) return;
+    const pausing = payload.action === "pause";
+    if (demo) {
+      const until = pausing ? new Date(Date.now() + Number(payload.minutes) * 60_000).toISOString() : null;
+      setBusiness({ ...business, isOpen: business.isOpen, closureReason: pausing ? String(payload.reason ?? "") : "", closureUntil: until });
+    } else {
+      const data = await api<{ business: Business }>("/api/merchant/orders/pause", { method: "POST", body: JSON.stringify(payload) });
+      setBusiness(data.business);
+    }
+    setToast(pausing ? "New orders paused. Existing orders are unchanged." : "Accepting new orders again.");
   }
   async function endSession(action: "logout" | "logout-all", message: string) { try { await api("/api/auth", { method: "POST", body: JSON.stringify({ action }) }); setDemo(true); setUser(null); setVerificationRequired(false); setBusiness(demoBusiness); setBusinesses([]); setOutletMenuOpen(false); setAddOutletOpen(false); setOrders(makeDemoOrders()); setItems(demoMenu); setPage("home"); setToast(message); } catch (err) { setToast(err instanceof Error ? err.message : "Could not sign out."); } }
   function signOut() { return endSession("logout", "Signed out."); }
@@ -844,7 +743,7 @@ export default function MerchantApp() {
     if (businesses.length > 1) setOutletMenuOpen((open) => !open);
     else setProfileOpen(true);
   }
-  const storeSwitch = <button className={`switch ${business?.isOpen ? "on" : ""}`} role="switch" aria-checked={!!business?.isOpen} aria-label="Store open for orders" disabled={!business || busyStore} onClick={toggleStore}><span /></button>;
+  const storeSwitch = <button className={`switch ${business?.isOpen ? "on" : ""}`} role="switch" aria-checked={!!business?.isOpen} aria-label="Store open for orders" title={timedPauseActive ? "Resume the pause before changing availability" : undefined} disabled={!business || busyStore || timedPauseActive} onClick={toggleStore}><span /></button>;
   const outletMenu = outletMenuOpen && !demo && businesses.length > 1 ? <><button className="outlet-menu-backdrop" aria-label="Close outlet menu" onClick={() => setOutletMenuOpen(false)} /><div className="outlet-menu" role="menu"><div className="outlet-menu-head">Your outlets</div>{businesses.map((option) => <button key={option.id} role="menuitem" className={`outlet-menu-item ${option.id === business?.id ? "active" : ""}`} disabled={switchingOutlet} onClick={() => void switchOutlet(option.id)}><span className="store-avatar small-avatar">{initials(option.name)}</span><span className="outlet-menu-text"><strong>{option.name || "Unnamed outlet"}</strong><small>{option.linked ? "Marketplace connected" : "Not connected"}</small></span>{option.id === business?.id && <Check size={16} />}</button>)}{role === "owner" && <button className="outlet-menu-add" onClick={() => { setOutletMenuOpen(false); setAddOutletOpen(true); }}><Plus size={15} /> Add outlet</button>}<div className="outlet-menu-divider" /><button className="outlet-menu-account" onClick={() => { setOutletMenuOpen(false); setProfileOpen(true); }}>Account &amp; settings</button></div></> : null;
 
   return <div className="app-shell">
@@ -865,18 +764,19 @@ export default function MerchantApp() {
           <div className="page-intro home-intro"><div><div className="eyebrow">YOUR BUSINESS AT A GLANCE <span>✳</span></div><h1 suppressHydrationWarning>{greeting()}{business?.ownerName ? `, ${business.ownerName.split(" ")[0]}` : ""} <span className="wave">✦</span></h1><p>Here’s what’s happening at <strong>{name}</strong> today.</p></div><div className="date-chip" suppressHydrationWarning><Clock3 size={16} /> {dateLabel}</div></div>
           {(!business || business.approvalStatus === "draft") && !demo && <div className="setup-banner"><div><strong>Let’s get your business ready.</strong><span>Finish your details and add your first menu item to get started.</span></div><button className="btn btn-primary" onClick={() => setSetupOpen(true)}>Continue setup <ArrowRight size={15} /></button></div>}
           {business?.approvalStatus === "pending" && !demo && <div className="approval-banner"><Info size={18} /><div><strong>Your listing is pending review</strong><span>You can set up your menu while your business awaits approval. It isn’t visible to customers yet.</span></div></div>}
-          {vendor && <div className="vendor-store-bar"><div><strong>Your store is {business?.isOpen ? "open" : "closed"}</strong><p>{accepting ? "You’re accepting new orders" : "Not accepting new orders right now"}</p></div>{storeSwitch}</div>}
+          {business?.approvalStatus === "approved" && !accepting && !demo && <div className="store-offline-banner" role="status"><Clock3 size={18} /><div><strong>Your store is offline — not accepting new orders</strong><span>{offlineDetail}</span></div>{can(role, "orders.pause") && pauseState?.closed ? <button className="btn btn-outline" onClick={() => setPauseOpen(true)}>Manage pause</button> : <button className="btn btn-outline" onClick={() => navigate("service")}>Check hours</button>}</div>}
+          {vendor && <div className="vendor-store-bar"><div><strong>Your store is {accepting ? "open" : "offline"}</strong><p>{accepting ? "You’re accepting new orders" : pauseState?.closed ? `${pauseState.reason || "Paused"}${pauseState.until ? ` · reopens ${new Date(pauseState.until).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST` : ""}` : "Not accepting new orders right now"}</p></div>{storeSwitch}</div>}
           <div className={`metrics-grid ${vendor ? "vendor-metrics" : ""}`}><Metric icon={<CircleDollarSign size={21} />} tone="red" title="Today’s sales" value={money(stats.todaySales)} detail="Gross value of completed orders" /><Metric icon={<ShoppingBag size={21} />} tone="blue" title="Total orders" value={String(stats.todayOrders).padStart(2, "0")} detail="Marketplace orders today" /><Metric icon={<BellRing size={21} />} tone="amber" title="New orders" value={String(stats.counts.new).padStart(2, "0")} detail="Waiting for your response" accent={stats.counts.new > 0} />{vendor && <Metric icon={<ChefHat size={21} />} tone="blue" title="Preparing" value={String(stats.counts.accepted + stats.counts.preparing).padStart(2, "0")} detail="Orders in the kitchen" />}<Metric icon={<PackageCheck size={21} />} tone="green" title="Ready for handoff" value={String(stats.counts.ready).padStart(2, "0")} detail="Ready for handoff" /><Metric icon={<Star size={21} />} tone="amber" title="Customer rating" value={stats.feedback.available && stats.feedback.averageRating !== null ? stats.feedback.averageRating.toFixed(1) : "—"} detail={stats.feedback.available ? `${stats.feedback.reviewCount} reviews · last ${stats.feedback.windowDays} days` : "Not published by Marketplace"} /></div>
           <div className={`dashboard-columns ${vendor ? "vendor-dashboard" : ""}`}><section className="live-section"><div className="section-header"><div><div className="title-line"><h2>Live orders</h2><span className="live-indicator"><span /> LIVE</span></div><p>Keep things moving, one order at a time.</p></div><button className="text-link" onClick={() => navigate("orders")}>View all orders <ArrowRight size={16} /></button></div>
-            <div className="home-tabs">{([{ id: "all", label: "All active", count: activeCount }, { id: "new", label: "New", count: stats.counts.new }, { id: "preparing", label: "Preparing", count: stats.counts.accepted + stats.counts.preparing }, { id: "ready", label: "Ready", count: stats.counts.ready }, { id: "out_for_delivery", label: "Out", count: stats.counts.out_for_delivery }] as const).map((tab) => <button key={tab.id} onClick={() => setHomeFilter(tab.id)} className={homeFilter === tab.id ? "selected" : ""}>{tab.label} <span>{tab.count}</span></button>)}</div>
+            <div className="home-tabs">{([{ id: "all", label: "All active", count: activeCount }, { id: "new", label: "New", count: stats.counts.new }, { id: "preparing", label: "Preparing", count: stats.counts.accepted + stats.counts.preparing }, { id: "ready", label: "Ready", count: stats.counts.ready }, { id: "out_for_delivery", label: "Legacy", count: stats.counts.out_for_delivery }] as const).map((tab) => <button key={tab.id} onClick={() => setHomeFilter(tab.id)} className={homeFilter === tab.id ? "selected" : ""}>{tab.label} <span>{tab.count}</span></button>)}</div>
             {activeOrders.length ? <div className="order-grid">{activeOrders.map((order) => <OrderCard key={order.id} order={order} onAction={handleOrderAction} onDetails={setDetails} onFulfilmentChange={handleFulfilmentChange} fulfilmentSettings={{ pickup: business?.pickupEnabled ?? true, delivery: business?.deliveryEnabled ?? true }} fulfilmentBusy={fulfilmentBusy === order.id} busy={!!actionBusy[order.id]} />)}</div> : <Empty icon={<ShoppingBag size={25} />} title="All caught up" text="New and active orders will appear here as they come in." />}
-          </section>{!vendor && <aside className="dashboard-aside"><div className="panel store-panel"><div className="store-panel-head"><div className="widget-icon"><Store size={19} /></div><span className={`online-badge ${accepting ? "" : "closed"}`}><span />{accepting ? "ONLINE" : "OFFLINE"}</span></div><div className="store-panel-title"><div><h3>Your store is {business?.isOpen ? "open" : "closed"}</h3><p>{accepting ? "You’re accepting new orders" : business?.isOpen && business.approvalStatus === "approved" && !isWithinBusinessHours(business) ? "Outside your scheduled hours" : "Not accepting new orders"}</p></div>{storeSwitch}</div><div className="store-panel-line" /><div className="hours-row"><Clock3 size={16} /><div><span>Operating hours</span><strong>{operatingHoursLabel(business)}</strong></div></div><button className="widget-link" onClick={() => navigate("service")}>Hours, map &amp; delivery <ArrowRight size={15} /></button><button className="widget-link subtle-link" onClick={() => navigate("more")}>Manage store settings <ArrowRight size={15} /></button></div>
+          </section>{!vendor && <aside className="dashboard-aside"><div className="panel store-panel"><div className="store-panel-head"><div className="widget-icon"><Store size={19} /></div><span className={`online-badge ${accepting ? "" : "closed"}`}><span />{accepting ? "ONLINE" : "OFFLINE"}</span></div><div className="store-panel-title"><div><h3>Your store is {accepting ? "open" : "offline"}</h3><p>{accepting ? "You’re accepting new orders" : pauseState?.closed ? `${pauseState.reason || "Paused"}${pauseState.until ? ` · reopens ${new Date(pauseState.until).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST` : ""}` : business?.approvalStatus === "approved" && !isWithinBusinessHours(business) ? "Outside your scheduled hours" : "Not accepting new orders"}</p></div>{storeSwitch}</div><div className="store-panel-line" /><div className="hours-row"><Clock3 size={16} /><div><span>Operating hours</span><strong>{operatingHoursLabel(business)}</strong></div></div><button className="widget-link" onClick={() => navigate("service")}>Hours, map &amp; delivery <ArrowRight size={15} /></button>{can(role, "orders.pause") && <button className="widget-link subtle-link" onClick={() => setPauseOpen(true)}>{pauseState?.closed ? "Resume or manage pause" : "Pause new orders"} <ArrowRight size={15} /></button>}<button className="widget-link subtle-link" onClick={() => navigate("more")}>Manage store settings <ArrowRight size={15} /></button></div>
             <div className="panel snapshot-panel"><div className="widget-title"><h3>Today’s snapshot</h3><span>SO FAR</span></div><div className="snapshot-row"><span><span className="snapshot-icon blush"><ShoppingBag size={15} /></span> Orders received</span><strong>{stats.todayOrders}</strong></div><div className="snapshot-row"><span><span className="snapshot-icon gold"><ChefHat size={15} /></span> In the kitchen</span><strong>{stats.counts.accepted + stats.counts.preparing}</strong></div><div className="snapshot-row"><span><span className="snapshot-icon mint"><CheckCircle2 size={15} /></span> Completed today</span><strong>{stats.completedToday}</strong></div></div>
             <div className="panel feedback-panel"><div className="widget-title"><h3>Customer feedback</h3><span>{stats.feedback.windowDays} DAYS</span></div>{stats.feedback.available ? <><div className="feedback-score"><Star size={22} fill="currentColor" /><strong>{stats.feedback.averageRating !== null ? stats.feedback.averageRating.toFixed(1) : "—"}</strong><span>average rating</span></div><div className="snapshot-row"><span>Bad orders (2★ or less)</span><strong>{stats.feedback.badOrders}</strong></div><div className="snapshot-row"><span>Awaiting your reply</span><strong>{stats.feedback.pendingReplies}</strong></div><button className="widget-link" onClick={() => navigate("orders", "feedback")}>Read reviews <ArrowRight size={15} /></button></> : <p className="feedback-unavailable">Connected listings keep customer feedback in Marketplace. Publish feedback metrics there to see them here.</p>}</div>
             {!vendor && <div className="menu-promo"><span className="promo-label">A LITTLE TIP</span><h3>A great menu<br />goes a long way.</h3><p>Keep your items fresh and ready to order.</p><button onClick={() => navigate("menu")}>Manage menu <ArrowRight size={15} /></button></div>}
           </aside>}</div>
         </>}
-        {page === "orders" && <><div className="page-intro"><div><div className="eyebrow">YOUR ORDER BOOK <span>✳</span></div><h1>Orders</h1><p>Everything you need to keep your orders moving.</p></div><button className="btn btn-outline" onClick={revalidateOrders}>Refresh orders</button></div><section className="orders-page"><div className="filter-tabs">{filters.map((filter) => <button key={filter.id} className={orderFilter === filter.id ? "selected" : ""} onClick={() => { applyQuery(buildOrderQuery("orders", filter.id, 1, debouncedSearch, from, to)); setOrderFilter(filter.id); setOrderPage(1); }}>{filter.label}{filter.id === "new" && stats.counts.new > 0 && <span>{stats.counts.new}</span>}</button>)}</div><div className="order-tools"><div className="search-field"><Search size={17} /><input placeholder="Search order number" aria-label="Search order number" value={search} onChange={(e) => { setSearch(e.target.value); setPage("orders"); setOrderFilter("all"); }} /></div><div className="date-filters"><label>From <input type="date" value={from} onChange={(e) => { const value = e.target.value; applyQuery(buildOrderQuery("orders", orderFilter, 1, debouncedSearch, value, to)); setFrom(value); setOrderPage(1); }} /></label><label>To <input type="date" value={to} onChange={(e) => { const value = e.target.value; applyQuery(buildOrderQuery("orders", orderFilter, 1, debouncedSearch, from, value)); setTo(value); setOrderPage(1); }} /></label></div></div>{filteredOrders.length ? <div className="order-grid orders-full-grid">{filteredOrders.map((order) => <OrderCard key={order.id} order={order} onAction={handleOrderAction} onDetails={setDetails} onFulfilmentChange={handleFulfilmentChange} fulfilmentSettings={{ pickup: business?.pickupEnabled ?? true, delivery: business?.deliveryEnabled ?? true }} fulfilmentBusy={fulfilmentBusy === order.id} busy={!!actionBusy[order.id]} />)}</div> : <Empty icon={<ShoppingBag size={25} />} title="No orders here yet" text="Orders matching this view will show up here." />}{!demo && <div className="pagination"><button className="btn btn-outline" disabled={orderPage <= 1} onClick={() => { applyQuery(buildOrderQuery("orders", orderFilter, orderPage - 1, debouncedSearch, from, to)); setOrderPage((n) => n - 1); }}><ChevronLeft size={16} /> Previous</button><span>Page {orderPage}</span><button className="btn btn-outline" disabled={!hasMore} onClick={() => { applyQuery(buildOrderQuery("orders", orderFilter, orderPage + 1, debouncedSearch, from, to)); setOrderPage((n) => n + 1); }}>Next <ChevronRight size={16} /></button></div>}</section></>}
+        {page === "orders" && <><div className="page-intro"><div><div className="eyebrow">YOUR ORDER BOOK <span>✳</span></div><h1>Orders</h1><p>Everything you need to keep your orders moving.</p></div><div className="settings-actions"><button className="btn btn-outline" onClick={revalidateOrders}>Refresh orders</button>{can(role, "orders.pause") && <button className={`btn ${pauseState?.closed ? "btn-primary" : "btn-outline"}`} onClick={() => setPauseOpen(true)}><Clock3 size={15} /> {pauseState?.closed ? "Paused · Manage" : "Pause new orders"}</button>}</div></div>{pauseState?.closed && <div className="closing-status closed" role="status"><Clock3 size={17} /><div><strong>New orders are paused</strong><span>{pauseState.reason || "Paused"}{pauseState.until ? ` · reopens automatically ${new Date(pauseState.until).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST` : ""}. Orders already in your queue are unaffected.</span></div>{can(role, "orders.pause") && <button className="btn btn-outline" onClick={() => setPauseOpen(true)}>Manage</button>}</div>}<section className="orders-page"><div className="filter-tabs">{filters.map((filter) => <button key={filter.id} className={orderFilter === filter.id ? "selected" : ""} onClick={() => { applyQuery(buildOrderQuery("orders", filter.id, 1, debouncedSearch, from, to)); setOrderFilter(filter.id); setOrderPage(1); }}>{filter.label}{filter.id === "new" && stats.counts.new > 0 && <span>{stats.counts.new}</span>}</button>)}</div><div className="order-tools"><div className="search-field"><Search size={17} /><input placeholder="Search order number" aria-label="Search order number" value={search} onChange={(e) => { setSearch(e.target.value); setPage("orders"); setOrderFilter("all"); }} /></div><div className="date-filters"><label>From <input type="date" value={from} onChange={(e) => { const value = e.target.value; applyQuery(buildOrderQuery("orders", orderFilter, 1, debouncedSearch, value, to)); setFrom(value); setOrderPage(1); }} /></label><label>To <input type="date" value={to} onChange={(e) => { const value = e.target.value; applyQuery(buildOrderQuery("orders", orderFilter, 1, debouncedSearch, from, value)); setTo(value); setOrderPage(1); }} /></label></div></div>{filteredOrders.length ? <div className="order-grid orders-full-grid">{filteredOrders.map((order) => <OrderCard key={order.id} order={order} onAction={handleOrderAction} onDetails={setDetails} onFulfilmentChange={handleFulfilmentChange} fulfilmentSettings={{ pickup: business?.pickupEnabled ?? true, delivery: business?.deliveryEnabled ?? true }} fulfilmentBusy={fulfilmentBusy === order.id} busy={!!actionBusy[order.id]} />)}</div> : <Empty icon={<ShoppingBag size={25} />} title="No orders here yet" text="Orders matching this view will show up here." />}{!demo && <div className="pagination"><button className="btn btn-outline" disabled={orderPage <= 1} onClick={() => { applyQuery(buildOrderQuery("orders", orderFilter, orderPage - 1, debouncedSearch, from, to)); setOrderPage((n) => n - 1); }}><ChevronLeft size={16} /> Previous</button><span>Page {orderPage}</span><button className="btn btn-outline" disabled={!hasMore} onClick={() => { applyQuery(buildOrderQuery("orders", orderFilter, orderPage + 1, debouncedSearch, from, to)); setOrderPage((n) => n + 1); }}>Next <ChevronRight size={16} /></button></div>}</section></>}
         {page === "reviews" && <>
           <div className="page-intro"><div><div className="eyebrow">WHAT CUSTOMERS ARE SAYING <span>✳</span></div><h1>Reviews</h1><p>{demo ? "Sample feedback from your demo orders." : "Delivered-order feedback from Marketplace, with replies sent back to the customer."}</p></div>{!demo && <button className="btn btn-outline" disabled={reviewsBusy || linkInvalid} onClick={refreshReviews}>{reviewsBusy ? "Refreshing…" : "Refresh reviews"}</button>}</div>
           {reviewsError && <div className="approval-banner"><Info size={18} /> {reviewsError} <button onClick={refreshReviews}>Retry</button></div>}
@@ -1013,32 +913,11 @@ export default function MerchantApp() {
     {modifierGroupDialog && <ModifierGroupModal group={modifierGroupDialog.group} onClose={() => setModifierGroupDialog(null)} onSave={saveModifierGroup} />}
     {offerDialog && <OfferModal offer={offerDialog.offer} onClose={() => setOfferDialog(null)} onSave={saveOffer} />}
     {decision && <DecisionModal order={decision.order} action={decision.action} onClose={() => setDecision(null)} onConfirm={confirmOrder} />}
+    {pauseOpen && business && can(role, "orders.pause") && <Modal title="Pause new orders" subtitle="Stop incoming orders for a short, auto-expiring window." onClose={() => setPauseOpen(false)}><QuickPause business={business} onSave={runQuickPause} onDone={() => setPauseOpen(false)} /></Modal>}
     {checkoutOrderId !== null && <PaymentCheckoutModal initialOrderId={checkoutOrderId} orders={orders} onClose={() => setCheckoutOrderId(null)} onChanged={() => { revalidateOrders(); setDataEpoch((n) => n + 1); }} notify={setToast} />}
     {fulfilmentDialog && <FulfilmentModal order={fulfilmentDialog.order} fulfilment={fulfilmentDialog.fulfilment} onClose={() => setFulfilmentDialog(null)} onConfirm={(addressText) => changeFulfilment(fulfilmentDialog.order, fulfilmentDialog.fulfilment, addressText)} />}
     {details && <Modal title={`Order #${details.orderNumber}`} subtitle={`${statusLabel[details.status]} · ${timeAgo(details.createdAt)}`} onClose={() => setDetails(null)}><div className="detail-meta"><span>{details.fulfilment === "delivery" ? <Bike size={17} /> : <Store size={17} />}{details.fulfilment === "delivery" ? "Delivery" : "Pickup"}</span><span><CreditCard size={17} />{details.paymentStatus === "paid" ? "Paid" : "Payment pending"} · {details.paymentMethod}</span></div>{details.courierStatus && <div className="info-box"><strong>Courier update:</strong> {details.courierStatus.replaceAll("_", " ")}{details.courierTrackingId ? ` · tracking ${details.courierTrackingId}` : ""}</div>}{details.paymentReference && <div className="info-box"><strong>Payment reference:</strong> {details.paymentReference}</div>}<div className="detail-items">{details.items.map((item) => <div key={item.id}><span><b>{item.quantity} ×</b> {item.name}{item.modifiers?.length ? <small className="block muted">{item.modifiers.map((modifier) => `${modifier.quantity > 1 ? `${modifier.quantity} × ` : ""}${modifier.name}`).join(", ")}</small> : null}</span><strong>{money(item.lineTotal ?? item.quantity * item.unitPrice)}</strong></div>)}{details.discount > 0 && <div className="detail-discount"><span>Offer {details.offerCode ? `(${details.offerCode})` : "discount"}</span><strong>−{money(details.discount)}</strong></div>}<div className="detail-total"><span>Order total</span><strong>{money(details.total)}</strong></div></div>{details.deliveryAddress.trim() && <div className="info-box"><strong>{details.fulfilment === "delivery" ? "Delivery address:" : "Customer address:"}</strong> {details.deliveryAddress}</div>}{details.customerNote && <div className="info-box"><strong>Customer note:</strong> {details.customerNote}</div>}{details.prepMinutes && <p className="dialog-copy">Preparation time: {details.prepMinutes} minutes</p>}{details.rejectionReason && <p className="dialog-copy">Cancellation reason: {details.rejectionReason}</p>}{details.rating !== null && <div className="feedback-block"><div className="feedback-head"><strong>Customer review</strong><span className={`feedback-stars ${details.rating <= 2 ? "negative" : ""}`}>{"★".repeat(details.rating)}{"☆".repeat(5 - details.rating)}</span></div>{details.review ? <p className="feedback-review">“{details.review}”</p> : <p className="feedback-review muted">No written comment.</p>}<span className="feedback-date" suppressHydrationWarning>{details.feedbackAt ? `Submitted ${timeAgo(details.feedbackAt)}` : ""}</span>{details.merchantResponse ? <div className="feedback-reply-sent"><strong>Your reply</strong><p>{details.merchantResponse}</p></div> : <FeedbackReply order={details} busy={feedbackBusy === details.id} onSend={submitFeedbackReply} />}</div>}<button className="btn btn-outline full large" onClick={() => setDetails(null)}>Close details</button></Modal>}
     {notificationsOpen && <Modal title="Order notifications" subtitle="Choose how you’d like to hear about new orders." onClose={() => setNotificationsOpen(false)}><div className="notification-setting"><div><strong>Play a sound</strong><p>When a new order is detected in this workspace.</p></div><button className={`switch ${soundEnabled ? "on" : ""}`} role="switch" aria-checked={soundEnabled} onClick={() => { const next = !soundEnabled; setSoundEnabled(next); localStorage.setItem("savour-sound", next ? "on" : "off"); if (next) playAlert(); }}><span /></button></div><div className="notification-setting"><div><strong>Browser notifications</strong><p>Permission: {notificationPermission}. Availability depends on your browser.</p></div><button className="btn btn-outline" onClick={async () => { if (!("Notification" in window)) { setToast("Browser notifications aren’t supported here."); return; } const permission = await Notification.requestPermission(); setNotificationPermission(permission); }}>Enable</button></div><div className="info-box">This web workspace checks for new orders while open. Background or closed-app delivery isn’t guaranteed.</div></Modal>}
     {helpOpen && <Modal title="Here to help" subtitle="A few tips for your workspace." onClose={() => setHelpOpen(false)}><div className="help-content"><p><strong>Getting started</strong><br />Create an account, complete your business details and add your first menu item. Your listing needs approval before it can go live.</p><p><strong>Orders and connectivity</strong><br />Keep this page open and connected to receive order updates. If your connection drops, reconnect and refresh for the latest state.</p><p><strong>Need to preview the marketplace?</strong><br /><Link href="/marketplace">Visit the customer marketplace <ExternalLink size={14} /></Link></p></div></Modal>}
   </div>;
-}
-function Metric({ icon, tone, title, value, detail, accent = false }: { icon: React.ReactNode; tone: string; title: string; value: string; detail: string; accent?: boolean }) { return <div className="metric-card"><div className="metric-top"><span className={`metric-icon ${tone}`}>{icon}</span><ArrowUpRight size={16} className="metric-arrow" /></div><span className="metric-title">{title}</span><strong className="metric-value">{value}</strong><span className={`metric-detail ${accent ? "accent" : ""}`}>{accent && <span className="tiny-pulse" />}{detail}</span></div>; }
-function Empty({ icon, title, text, action }: { icon: React.ReactNode; title: string; text: string; action?: React.ReactNode }) { return <div className="empty-state"><span>{icon}</span><strong>{title}</strong><p>{text}</p>{action}</div>; }
-function AnalyticsTable({ title, subtitle, columns, rows, icon, emptyTitle, emptyText }: { title: string; subtitle: string; columns: string[]; rows: string[][]; icon: React.ReactNode; emptyTitle: string; emptyText: string }) {
-  const grid = { gridTemplateColumns: `minmax(0,1fr) repeat(${Math.max(1, columns.length - 1)}, minmax(62px, 0.7fr))` } as React.CSSProperties;
-  return <section className="panel item-report"><div className="section-heading"><div><h3>{title}</h3><p>{subtitle}</p></div><span className="settings-icon">{icon}</span></div>
-    {rows.length ? <div className="item-report-table"><div className="analytics-head" style={grid}>{columns.map((column) => <span key={column}>{column}</span>)}</div>{rows.map((cells, index) => <div className="analytics-row" style={grid} key={`${cells[0]}-${index}`}>{cells.map((cell, cellIndex) => <span key={cellIndex}>{cell}</span>)}</div>)}</div> : <Empty icon={icon} title={emptyTitle} text={emptyText} />}
-  </section>;
-}
-function FeedbackReply({ order, busy, onSend }: { order: Order; busy: boolean; onSend: (order: Order, response: string) => Promise<void> }) {
-  const [response, setResponse] = useState("");
-  return <form className="feedback-reply" onSubmit={(event) => { event.preventDefault(); if (response.trim() && !busy) { const sent = response.trim(); void onSend(order, sent).then(() => setResponse("")); } }}>
-    <label>Reply to this review<textarea maxLength={500} rows={3} required value={response} onChange={(event) => setResponse(event.target.value)} placeholder="Thank them, or explain what happened…" /></label>
-    <button className="btn btn-primary" disabled={busy || !response.trim()}>{busy ? "Sending…" : "Send reply"}</button>
-  </form>;
-}
-function ReviewReply({ review, busy, onSend }: { review: Review; busy: boolean; onSend: (review: Review, response: string) => Promise<void> }) {
-  const [response, setResponse] = useState("");
-  return <form className="feedback-reply" onSubmit={(event) => { event.preventDefault(); if (response.trim() && !busy) { const sent = response.trim(); void onSend(review, sent).then(() => setResponse("")); } }}>
-    <label>Reply to this review<textarea maxLength={500} rows={3} required value={response} onChange={(event) => setResponse(event.target.value)} placeholder="Thank them, or explain what happened…" /></label>
-    <button className="btn btn-primary" disabled={busy || !response.trim()}>{busy ? "Sending…" : "Send reply"}</button>
-  </form>;
 }

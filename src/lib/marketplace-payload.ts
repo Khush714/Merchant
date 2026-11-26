@@ -7,26 +7,27 @@
  * this module free of `server-only` imports lets the same rules run in tests.
  */
 
+import {
+  DELIVERY_ACTIONS, FULFILMENT_CHANNELS, allowedActions, defaultDelivery, isDeliveryAction,
+  isDeliveryState, isLegacyDeliveryStatus, isMarketplaceKitchenStatus, marketplaceStatusToLocal,
+  type DeliveryAction, type DeliveryEvent, type FulfilmentChannel, type OrderDelivery,
+} from "./delivery-workflow.ts";
 import { optionalDayParts, optionalDeliveryZones, optionalWeeklyHours, MAX_DELIVERY_RADIUS_METERS, MIN_DELIVERY_RADIUS_METERS } from "./service-config.ts";
 import type { Business, FeedbackSummary, ItemAnalytics, ItemAnalyticsRow, MenuItem, MenuModifierGroup, MenuModifierOption, Offer, Order, OrderStatus, Review, ReviewInbox, ReviewTheme, RevenueSummary } from "@/lib/types";
+import { isoTimestamp, isSafeIntegerInRange, NON_WHITESPACE_CONTROL_CHARS, UUID_PATTERN } from "./validation/primitives.ts";
 
 export const FEEDBACK_WINDOW_DAYS = 30;
 export const MAX_REVIEW_CHARS = 500;
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID = UUID_PATTERN;
 const OFFER_CODE = /^[A-Z0-9_-]{3,40}$/;
 const ORDER_CODE = /^[A-Za-z0-9_-]{4,64}$/;
 const NUMERIC_ID = /^\d{1,12}$/;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const CLOSURE_DATE = /^\d{4}-\d{2}-\d{2}$/;
 // Preserve ordinary multiline customer input; reject only real control characters.
-const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+const CONTROL = NON_WHITESPACE_CONTROL_CHARS;
 const MARKETPLACE_STATUSES = ["PLACED", "ACCEPTED", "PREPARING", "READY", "OUT_FOR_DELIVERY", "COMPLETED", "DELIVERED", "REJECTED", "CANCELLED"] as const;
-const ORDER_STATUS: Record<string, OrderStatus> = {
-  PLACED: "new", ACCEPTED: "accepted", PREPARING: "preparing", READY: "ready",
-  OUT_FOR_DELIVERY: "out_for_delivery", COMPLETED: "completed", DELIVERED: "completed",
-  REJECTED: "rejected", CANCELLED: "cancelled",
-};
 
 export class MarketplacePayloadError extends Error {
   constructor(message: string) {
@@ -62,7 +63,7 @@ function optionalText(value: unknown, label: string, max: number, fallback = "")
 }
 
 function integer(value: unknown, label: string, min: number, max: number): number {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max) fail(`${label} is invalid.`);
+  if (!isSafeIntegerInRange(value, min, max)) fail(`${label} is invalid.`);
   return value;
 }
 
@@ -81,8 +82,9 @@ function iso(value: unknown, label: string, nullable = false): string | null {
     if (nullable) return null;
     fail(`${label} is missing.`);
   }
-  if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) fail(`${label} must be an ISO timestamp.`);
-  return new Date(value).toISOString();
+  const parsed = isoTimestamp(value);
+  if (!parsed) fail(`${label} must be an ISO timestamp.`);
+  return parsed;
 }
 
 /** Lenient feedback extraction for order lists; malformed feedback is ignored, not invented. */
@@ -202,9 +204,11 @@ export type RemoteRestaurant = {
   merchantClosesAt: string;
   merchantPickupEnabled: boolean;
   merchantDeliveryEnabled: boolean;
-  closureReason: string;
-  closureUntil: string | null;
-  scheduledLeaves: { date: string; reason: string }[];
+  /** Optional overlays: an older Marketplace may not publish them, so they must
+   * never clear a local pause/leave when absent from the response. */
+  closureReason?: string;
+  closureUntil?: string | null;
+  scheduledLeaves?: { date: string; reason: string }[];
   /** Optional service-config fields. Absent or invalid values keep the local copy. */
   latitude?: number;
   longitude?: number;
@@ -231,10 +235,10 @@ export function parseRemoteRestaurant(value: unknown): RemoteRestaurant {
     merchantClosesAt: text(row.merchantClosesAt, "closing time", 5, TIME),
     merchantPickupEnabled: bool(row.merchantPickupEnabled, "listing merchantPickupEnabled"),
     merchantDeliveryEnabled: bool(row.merchantDeliveryEnabled, "listing merchantDeliveryEnabled"),
-    closureReason: optionalText(row.closureReason, "closure reason", 120),
-    closureUntil: iso(row.closureUntil, "closure until", true),
+    closureReason: row.closureReason === undefined ? undefined : optionalText(row.closureReason, "closure reason", 120),
+    closureUntil: row.closureUntil === undefined ? undefined : iso(row.closureUntil, "closure until", true),
     scheduledLeaves: (row.scheduledLeaves === undefined || row.scheduledLeaves === null
-      ? []
+      ? undefined
       : array(row.scheduledLeaves, "scheduled leaves", 60).map((entry, index) => {
           const leave = object(entry, `scheduled leave ${index + 1}`);
           return {
@@ -258,27 +262,33 @@ export function parseRemoteRestaurantResponse(payload: unknown): RemoteRestauran
   return parseRemoteRestaurant(root.restaurant);
 }
 
-type RemoteOwnedBusinessFields = Pick<Business, "name" | "approvalStatus" | "isOpen" | "hoursEnabled" | "opensAt" | "closesAt" | "pickupEnabled" | "deliveryEnabled" | "closureReason" | "closureUntil" | "scheduledLeaves">
-  & Partial<Pick<Business, "latitude" | "longitude" | "deliveryRadiusMeters" | "deliveryZones" | "weeklyHours" | "dayParts">>;
+type RemoteOwnedBusinessFields = Pick<Business, "name" | "approvalStatus" | "isOpen" | "hoursEnabled" | "opensAt" | "closesAt" | "pickupEnabled" | "deliveryEnabled">
+  & Partial<Pick<Business, "closureReason" | "closureUntil" | "scheduledLeaves" | "latitude" | "longitude" | "deliveryRadiusMeters" | "deliveryZones" | "weeklyHours" | "dayParts">>;
 
 /** Local business fields always come from Merchant; only authoritative listing fields are overwritten. */
 export function applyRemoteRestaurant<T extends object>(business: T, value: unknown): T & RemoteOwnedBusinessFields {
   const remote = parseRemoteRestaurant(value);
+  const local = business as T & { isOpen?: boolean; closureUntil?: string | Date | null };
+  const until = local.closureUntil ? new Date(local.closureUntil) : null;
+  const paused = until !== null && !Number.isNaN(until.getTime()) && until.getTime() > Date.now();
   return {
     ...business,
     name: remote.name,
     // A linked business already has a live Marketplace listing; the local
     // approval flag is a legacy setup field and must not mark it as pending.
     approvalStatus: "approved",
-    isOpen: remote.isActive,
+    // A timed pause is a local overlay. Pausing sends isActive:false upstream as
+    // a hard stop, so the remote switch must not overwrite the merchant's base
+    // switch until the pause actually expires.
+    isOpen: paused && typeof local.isOpen === "boolean" ? local.isOpen : remote.isActive,
     hoursEnabled: remote.merchantHoursEnabled,
     opensAt: remote.merchantOpensAt,
     closesAt: remote.merchantClosesAt,
     pickupEnabled: remote.merchantPickupEnabled,
     deliveryEnabled: remote.merchantDeliveryEnabled,
-    closureReason: remote.closureReason,
-    closureUntil: remote.closureUntil,
-    scheduledLeaves: remote.scheduledLeaves,
+    ...(remote.closureReason !== undefined ? { closureReason: remote.closureReason } : {}),
+    ...(remote.closureUntil !== undefined ? { closureUntil: remote.closureUntil } : {}),
+    ...(remote.scheduledLeaves !== undefined ? { scheduledLeaves: remote.scheduledLeaves } : {}),
     // A connected Marketplace may not publish these newer fields yet; keep the
     // local configuration until it does instead of silently clearing it.
     ...(remote.latitude !== undefined && remote.longitude !== undefined
@@ -503,7 +513,139 @@ export function parseRemoteMenu(payload: unknown, businessId: string): MenuItem 
 
 function remoteStatus(value: unknown): OrderStatus {
   if (typeof value !== "string" || !(MARKETPLACE_STATUSES as readonly string[]).includes(value)) fail("Order status is invalid.");
-  return ORDER_STATUS[value];
+  return marketplaceStatusToLocal(value)!;
+}
+
+function remoteDeliveryEventType(value: unknown): DeliveryEvent["action"] {
+  if (isDeliveryAction(value)) return value;
+  switch (value) {
+    case "LEGACY_MIGRATED": return "LEGACY_MIGRATED";
+    case "PROVIDER_EVENT": return "PROVIDER_EVENT";
+    case "BOOKING_RECORDED": return "RECORD_BOOKING";
+    case "PICKUP_CONFIRMED": return "CONFIRM_PICKUP";
+    case "DELIVERY_CONFIRMED": return "CONFIRM_DELIVERY";
+    case "BOOKING_CANCELLED": return "CANCEL";
+    default: return "PROVIDER_EVENT";
+  }
+}
+
+/** Delivery facts are parsed independently of kitchen status; missing fields never invent progress. */
+function parseRemoteDelivery(value: unknown, order: Pick<Order, "status" | "fulfilment">): OrderDelivery {
+  if (value === undefined || value === null) return defaultDelivery(order);
+  const row = object(value, "Marketplace order delivery");
+  const state = row.state;
+  if (!isDeliveryState(state)) fail("Order delivery state is invalid.");
+  const events = row.events === undefined || row.events === null
+    ? []
+    : array(row.events, "Marketplace delivery events", 100).map((entry, index): DeliveryEvent => {
+        const event = object(entry, `Marketplace delivery event ${index + 1}`);
+        const from = event.fromState;
+        if (from !== undefined && from !== null && from !== "" && !isDeliveryState(from)) fail("Delivery event fromState is invalid.");
+        return {
+          id: text(event.id, "delivery event id", 64),
+          action: remoteDeliveryEventType(event.action ?? event.eventType ?? event.type),
+          fromState: typeof from === "string" && from ? from : null,
+          toState: isDeliveryState(event.toState) ? event.toState : fail("Delivery event toState is invalid."),
+          reference: event.reference === undefined || event.reference === null ? null : text(event.reference, "delivery event reference", 128),
+          occurredAt: iso(event.occurredAt, "delivery event occurredAt")!,
+          actorId: event.actorId === undefined || event.actorId === null ? null : text(event.actorId, "delivery event actorId", 64),
+          source: optionalText(event.source, "delivery event source", 100, "marketplace"),
+          idempotencyKey: text(event.idempotencyKey, "delivery event idempotencyKey", 128),
+          reason: optionalText(event.reason, "delivery event reason", 250),
+        };
+      });
+  const delivery: OrderDelivery = {
+    state,
+    reference: row.reference === undefined || row.reference === null ? null : text(row.reference, "delivery booking reference", 128),
+    recordedAt: iso(row.recordedAt, "delivery recordedAt", true),
+    pickupConfirmedAt: iso(row.pickupConfirmedAt, "delivery pickupConfirmedAt", true),
+    deliveredAt: iso(row.deliveredAt, "delivery deliveredAt", true),
+    events,
+  };
+  // Legacy upstream rows only get a display-only, unverified treatment.
+  if (order.status === "out_for_delivery") return { ...delivery, state: "UNVERIFIED" };
+  return delivery;
+}
+
+function parseRemoteAllowedActions(value: unknown): DeliveryAction[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  return array(value, "Marketplace allowed actions", DELIVERY_ACTIONS.length)
+    .map((entry, index) => {
+      if (!isDeliveryAction(entry)) fail(`Marketplace allowed action ${index + 1} is invalid.`);
+      return entry;
+    });
+}
+
+export function parseRemoteFulfilmentChannel(value: unknown): FulfilmentChannel | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!(FULFILMENT_CHANNELS as readonly string[]).includes(String(value))) fail("Marketplace fulfilment channel is invalid.");
+  return value as FulfilmentChannel;
+}
+
+const IDEMPOTENCY_KEY = /^[A-Za-z0-9_.:-]{8,128}$/;
+
+/** The only fields Merchant is allowed to send to a paired order action. */
+export function serializeOrderAction(input: {
+  orderCode: unknown; expectedStatus: unknown; action: unknown;
+  idempotencyKey?: unknown; reference?: unknown; occurredAt?: unknown;
+  prepMinutes?: unknown; reason?: unknown;
+}) {
+  const forbidden = ["paymentStatus", "amount", "amountPaise", "total", "totalCents", "trackingTokenHash", "restaurantId", "businessId"];
+  if (forbidden.some((key) => key in input)) fail("Marketplace order actions cannot change payment or tenant fields.");
+  const orderCode = text(input.orderCode, "orderCode", 64, ORDER_CODE);
+  if (isLegacyDeliveryStatus(input.expectedStatus)) fail("expectedStatus OUT_FOR_DELIVERY is legacy and read-only.");
+  if (!isMarketplaceKitchenStatus(input.expectedStatus)) fail("expectedStatus is invalid.");
+  if (!isDeliveryAction(input.action)) fail("action is invalid.");
+  const idempotencyKey = text(input.idempotencyKey, "idempotencyKey", 128, IDEMPOTENCY_KEY);
+  const reference = input.reference === undefined || input.reference === null || input.reference === ""
+    ? undefined
+    : text(input.reference, "reference", 128);
+  const occurredAt = input.occurredAt === undefined || input.occurredAt === null ? undefined : iso(input.occurredAt, "occurredAt")!;
+  const prepMinutes = input.action === "ACCEPT" ? integer(input.prepMinutes, "prepMinutes", 5, 180) : undefined;
+  const reason = input.reason === undefined || input.reason === null || input.reason === ""
+    ? undefined
+    : text(input.reason, "reason", 250);
+  return {
+    orderCode,
+    expectedStatus: input.expectedStatus,
+    action: input.action,
+    idempotencyKey,
+    ...(reference === undefined ? {} : { reference }),
+    ...(occurredAt === undefined ? {} : { occurredAt }),
+    ...(prepMinutes === undefined ? {} : { prepMinutes }),
+    ...(reason === undefined ? {} : { reason }),
+  };
+}
+
+/** Small mutation responses are parsed with the same delivery rules as the full list. */
+export function parseRemoteOrderAction(payload: unknown, fallback: { id?: string; status?: OrderStatus; fulfilment?: "pickup" | "delivery"; fulfilmentChannel?: FulfilmentChannel; addressText?: string } = {}): Partial<Order> {
+  const root = object(payload, "Marketplace order action response");
+  const row = object(root.order, "updated order");
+  const code = text(row.code ?? fallback.id, "order code", 64, ORDER_CODE);
+  const status = row.status === undefined ? fallback.status : remoteStatus(row.status);
+  if (!status) fail("updated order is missing its status.");
+  const fulfilment = row.fulfilment === undefined
+    ? fallback.fulfilment
+    : row.fulfilment === "pickup" || row.fulfilment === "delivery" ? row.fulfilment : fail("fulfilment is invalid.");
+  const result: Partial<Order> = {
+    id: code,
+    status,
+    updatedAt: iso(row.statusUpdatedAt, "order statusUpdatedAt")!,
+  };
+  if (fulfilment) result.fulfilment = fulfilment;
+  if (row.prepMinutes !== undefined && row.prepMinutes !== null) result.prepMinutes = integer(row.prepMinutes, "prepMinutes", 0, 180);
+  if (typeof row.rejectionReason === "string") result.rejectionReason = text(row.rejectionReason, "rejectionReason", 250);
+  if (row.addressText !== undefined) result.deliveryAddress = optionalText(row.addressText, "addressText", 500);
+  else if (fallback.addressText !== undefined) result.deliveryAddress = fallback.addressText;
+  const channel = parseRemoteFulfilmentChannel(row.fulfilmentChannel) ?? fallback.fulfilmentChannel ?? "MERCHANT_APP";
+  result.fulfilmentChannel = channel;
+  result.delivery = parseRemoteDelivery(row.delivery, { status, fulfilment: fulfilment ?? "delivery" });
+  const remoteAllowed = parseRemoteAllowedActions(row.allowedActions);
+  result.allowedActions = remoteAllowed ?? allowedActions({
+    status, fulfilment: fulfilment ?? "delivery", delivery: result.delivery, fulfilmentChannel: channel,
+  });
+  if (channel === "POS" || status === "out_for_delivery") result.allowedActions = [];
+  return result;
 }
 
 function parseRemoteOrder(value: unknown, businessId: string): Order {
@@ -526,14 +668,21 @@ function parseRemoteOrder(value: unknown, businessId: string): Order {
     return { id: `${code}-${index}`, name: text(item.name, "order item name", 120), quantity, unitPrice, lineTotal, modifiers };
   });
   const fulfilment = row.fulfilment === "pickup" || row.fulfilment === "delivery" ? row.fulfilment : fail("Order fulfilment is invalid.");
+  const status = remoteStatus(row.status);
+  const channel = parseRemoteFulfilmentChannel(row.fulfilmentChannel) ?? "MERCHANT_APP";
+  const delivery = parseRemoteDelivery(row.delivery, { status, fulfilment });
+  const remoteAllowed = parseRemoteAllowedActions(row.allowedActions);
   return {
     // Paired order codes are alphanumeric; the UI renders orderNumber verbatim.
     id: code, orderNumber: code as unknown as number, businessId,
     customerName: optionalText(row.customerName, "customer name", 120, "Guest") || "Guest",
     customerNote: optionalText(row.instructions, "customer note", 500),
     total: integer(row.totalCents, "order total", 0, 2_147_483_647),
-    status: remoteStatus(row.status),
+    status,
     fulfilment,
+    delivery,
+    allowedActions: channel === "POS" || status === "out_for_delivery" ? [] : remoteAllowed ?? allowedActions({ status, fulfilment, delivery, fulfilmentChannel: channel }),
+    fulfilmentChannel: channel,
     deliveryAddress: optionalText(row.addressText, "delivery address", 500),
     paymentStatus: optionalText(row.paymentStatus, "payment status", 40, "unpaid").toLowerCase(),
     paymentMethod: optionalText(row.paymentMethod, "payment method", 40, "online").toLowerCase(),
@@ -562,7 +711,7 @@ export function parseRemoteOrders(payload: unknown, businessId: string): { order
 }
 
 /** Normalize the small `order` object returned by Marketplace status/fulfilment PATCHes. */
-export function parseRemoteOrderMutation(payload: unknown, fallback: { id?: string; status?: OrderStatus; fulfilment?: "pickup" | "delivery"; addressText?: string } = {}): Partial<Order> {
+export function parseRemoteOrderMutation(payload: unknown, fallback: { id?: string; status?: OrderStatus; fulfilment?: "pickup" | "delivery"; fulfilmentChannel?: FulfilmentChannel; addressText?: string } = {}): Partial<Order> {
   const root = object(payload, "Marketplace order response");
   const row = object(root.order, "updated order");
   const code = text(row.code ?? fallback.id, "order code", 64, ORDER_CODE);
@@ -577,6 +726,14 @@ export function parseRemoteOrderMutation(payload: unknown, fallback: { id?: stri
   if (row.addressText !== undefined) result.deliveryAddress = optionalText(row.addressText, "addressText", 500);
   else if (fallback.addressText !== undefined) result.deliveryAddress = fallback.addressText;
   if (!result.status) fail("updated order is missing its status.");
+  const channel = parseRemoteFulfilmentChannel(row.fulfilmentChannel) ?? fallback.fulfilmentChannel ?? "MERCHANT_APP";
+  result.fulfilmentChannel = channel;
+  const fulfilment = result.fulfilment ?? "delivery";
+  result.delivery = parseRemoteDelivery(row.delivery, { status: result.status, fulfilment });
+  const remoteAllowed = parseRemoteAllowedActions(row.allowedActions);
+  result.allowedActions = channel === "POS" || result.status === "out_for_delivery"
+    ? []
+    : remoteAllowed ?? allowedActions({ status: result.status, fulfilment, delivery: result.delivery, fulfilmentChannel: channel });
   return result;
 }
 

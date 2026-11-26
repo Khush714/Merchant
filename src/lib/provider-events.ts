@@ -3,6 +3,7 @@
  * imports so the same rules can be exercised directly in tests.
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { CONTROL_CHARS, isSafeIntegerInRange, isoTimestamp, UUID_PATTERN } from "./validation/primitives.ts";
 
 export const PROVIDER_KINDS = ["courier", "payment"] as const;
 export type ProviderKind = (typeof PROVIDER_KINDS)[number];
@@ -37,20 +38,20 @@ export class ProviderEventError extends Error {
 }
 
 function fail(message: string): never { throw new ProviderEventError(message); }
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID = UUID_PATTERN;
 const EVENT_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 const ORDER_CODE = /^\d{1,10}$/;
 
 function text(value: unknown, label: string, max: number, pattern?: RegExp) {
   if (typeof value !== "string" || value.length > max) fail(`${label} is invalid.`);
   if (pattern && !pattern.test(value)) fail(`${label} is invalid.`);
-  if (/[\u0000-\u001f\u007f]/.test(value)) fail(`${label} contains control characters.`);
+  if (CONTROL_CHARS.test(value)) fail(`${label} contains control characters.`);
   return value;
 }
 
 function optionalInteger(value: unknown, label: string, max: number) {
   if (value === undefined || value === null) return null;
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > max) fail(`${label} is invalid.`);
+  if (!isSafeIntegerInRange(value, 0, max)) fail(`${label} is invalid.`);
   return value;
 }
 
@@ -70,9 +71,8 @@ export function parseProviderEvent(provider: ProviderKind, payload: unknown): Pa
   const type = text(body.type, "type", 32);
   if (!allowed.includes(type)) fail(`Unsupported ${provider} event type.`);
   const occurredAtRaw = text(body.occurredAt, "occurredAt", 40);
-  const timestamp = Date.parse(occurredAtRaw);
-  if (!Number.isFinite(timestamp)) fail("occurredAt must be an ISO timestamp.");
-  const occurredAt = new Date(timestamp).toISOString();
+  const occurredAt = isoTimestamp(occurredAtRaw);
+  if (!occurredAt) fail("occurredAt must be an ISO timestamp.");
   const trackingId = text(body.trackingId ?? "", "trackingId", 128);
   const reference = text(body.reference ?? "", "reference", 128);
   const amountPaise = optionalInteger(body.amountPaise, "amountPaise", 2_147_483_647);

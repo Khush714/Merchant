@@ -10,6 +10,15 @@ assert.equal(can("manager", "menu.write"), true);
 assert.equal(can("owner", "menu.write"), true);
 assert.ok(permissionsFor("server").includes("menu.read"));
 
+// Kitchen and server staff can pause new orders without opening full settings.
+for (const role of ["owner", "manager", "kitchen", "server"]) {
+  assert.equal(can(role, "orders.pause"), true, `${role} must be able to pause new orders`);
+}
+assert.ok(permissionsFor("owner").includes("orders.pause"));
+const pauseRoute = readFileSync(new URL("../src/app/api/merchant/orders/pause/route.ts", import.meta.url), "utf8");
+assert.match(pauseRoute, /requireBusiness\("orders\.pause"\)/);
+assert.match(pauseRoute, /action !== "pause" && action !== "resume"/);
+
 // Compliance documents are owner-write, manager-read, and invisible to kitchen/server.
 assert.equal(can("owner", "compliance.write"), true);
 assert.equal(can("owner", "compliance.read"), true);
@@ -25,6 +34,8 @@ assert.match(route, /body\.action === "availability" \? "menu\.availability" : "
 const ui = readFileSync(new URL("../src/components/merchant-app.tsx", import.meta.url), "utf8");
 assert.match(ui, /can\(role, "menu\.availability"\)/);
 assert.match(ui, /can\(role, "menu\.write"\)/);
+assert.match(ui, /can\(role, "orders\.pause"\)/);
+assert.match(ui, /onSave=\{runQuickPause\}/);
 
 // Payment attempts are read-only for managers; confirming money is owner-only.
 assert.equal(can("owner", "payments.read"), true);

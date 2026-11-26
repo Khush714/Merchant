@@ -3,7 +3,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, CheckCircle2, ChefHat, Plus, Store, X } from "lucide-react";
 import type { AuthResponse, AuthUser, Business, BusinessType, MenuItem, MenuModifierGroup, Offer, OfferInput, Order } from "@/lib/types";
 import { money } from "@/lib/types";
-import type { OrderAction } from "@/components/order-card";
+import type { DeliveryAction } from "@/lib/delivery-workflow.ts";
 
 /** Only a server-marked 401 means the session expired; an upstream 401 (e.g. revoked Marketplace token) must not sign the user out. */
 export const AUTH_EXPIRED_EVENT = "savour-auth-expired";
@@ -214,9 +214,34 @@ export function FulfilmentModal({ order, fulfilment, onClose, onConfirm }: { ord
     </form>
   </Modal>;
 }
-export function DecisionModal({ order, action, onClose, onConfirm }: { order: Order; action: OrderAction; onClose: () => void; onConfirm: (prepMinutes: number, reason: string) => Promise<void> }) {
-  const [prep, setPrep] = useState(20), [reason, setReason] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
-  const titles: Record<OrderAction, string> = { accepted: "Accept this order?", rejected: "Reject this order?", cancelled: "Cancel this order?", preparing: "Start preparing?", ready: "Mark order ready?", out_for_delivery: "Send this order out for delivery?", completed: order.fulfilment === "delivery" ? "Confirm delivery?" : "Confirm pickup handoff?" };
-  async function submit(event: FormEvent) { event.preventDefault(); setBusy(true); setError(""); try { await onConfirm(prep, reason); onClose(); } catch (err) { setError(err instanceof Error ? err.message : "Please try again."); } finally { setBusy(false); } }
-  return <Modal title={titles[action]} subtitle={`Order #${order.orderNumber} · ${money(order.total)}`} onClose={onClose}><form className="form-stack" onSubmit={submit}>{action === "accepted" && <label>Preparation time<select value={prep} onChange={(e) => setPrep(Number(e.target.value))}>{[10, 15, 20, 25, 30, 40, 45, 60, 90, 120].map((n) => <option key={n} value={n}>{n} minutes</option>)}</select></label>}{(action === "rejected" || action === "cancelled") && <label>{action === "rejected" ? "Reason for rejection" : "Reason for cancellation"}<textarea required maxLength={250} rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={action === "rejected" ? "Let the customer know why you can’t fulfil this order" : "Tell the customer why this order is being cancelled"} /></label>}{action === "ready" && <p className="dialog-copy">{order.fulfilment === "delivery" ? "Marking this order ready sends it out for delivery and dispatches a rider. This does not complete the order." : "The order will be marked ready for pickup. This does not complete the order."}</p>}{action === "out_for_delivery" && <p className="dialog-copy">This assigns a rider and marks the order as out for delivery. A signed dispatch request is sent when a courier URL is configured.</p>}{action === "completed" && <p className="dialog-copy">{order.fulfilment === "delivery" ? "Only confirm once the customer has received their delivery." : "Only confirm once the customer has collected their order."}</p>}{action === "preparing" && <p className="dialog-copy">Let the customer know your kitchen has started preparing their order.</p>}{error && <p className="form-error">{error}</p>}<div className="modal-actions"><button className="btn btn-outline" type="button" onClick={onClose}>Go back</button><button className="btn btn-primary" disabled={busy}>{busy ? "Updating…" : action === "rejected" ? "Reject order" : action === "cancelled" ? "Cancel order" : action === "accepted" ? "Accept order" : action === "ready" ? "Mark ready" : action === "out_for_delivery" ? "Assign rider" : action === "completed" ? (order.fulfilment === "delivery" ? "Mark delivered" : "Confirm handoff") : "Start preparing"} <CheckCircle2 size={16} /></button></div></form></Modal>;
+export type ActionConfirmInput = { prepMinutes?: number; reason?: string; reference?: string };
+
+const ACTION_COPY: Record<DeliveryAction, { title: string; button: string; body?: string }> = {
+  ACCEPT: { title: "Accept this order?", button: "Accept order", body: "The kitchen accepts the order. Set an honest preparation time." },
+  START_PREPARING: { title: "Start preparing?", button: "Start preparing", body: "Let the customer know your kitchen has started preparing this order." },
+  MARK_READY: { title: "Mark order ready?", button: "Mark ready", body: "This changes the kitchen status only. Pickup and delivery each need their own explicit confirmation." },
+  RECORD_BOOKING: { title: "Record delivery booking", button: "Record booking", body: "Add the booking reference you received from your delivery provider. Leave it blank if none was supplied. If a signed handoff endpoint is configured, a delivery handoff attempt is sent; no rider is assigned." },
+  CONFIRM_PICKUP: { title: "Confirm pickup?", button: "Confirm pickup", body: "Confirm only after the order has actually been collected for delivery." },
+  CONFIRM_DELIVERY: { title: "Confirm delivery?", button: "Confirm delivery", body: "Confirm only after the customer has received the delivery." },
+  COMPLETE_PICKUP: { title: "Mark collected?", button: "Mark collected", body: "Confirm only after the customer has collected their order." },
+  REJECT: { title: "Reject this order?", button: "Reject order" },
+  CANCEL: { title: "Cancel this order?", button: "Cancel order" },
+};
+
+export function DecisionModal({ order, action, onClose, onConfirm }: { order: Order; action: DeliveryAction; onClose: () => void; onConfirm: (input: ActionConfirmInput) => Promise<void> }) {
+  const [prep, setPrep] = useState(20), [reason, setReason] = useState(""), [reference, setReference] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const copy = ACTION_COPY[action];
+  async function submit(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setError("");
+    try {
+      await onConfirm({
+        ...(action === "ACCEPT" ? { prepMinutes: prep } : {}),
+        ...(action === "REJECT" || action === "CANCEL" ? { reason: reason.trim() } : {}),
+        ...(action === "RECORD_BOOKING" && reference.trim() ? { reference: reference.trim() } : {}),
+      });
+      onClose();
+    } catch (err) { setError(err instanceof Error ? err.message : "Please try again."); }
+    finally { setBusy(false); }
+  }
+  return <Modal title={copy.title} subtitle={`Order #${order.orderNumber} · ${money(order.total)}`} onClose={onClose}><form className="form-stack" onSubmit={submit}>{action === "ACCEPT" && <label>Preparation time<select value={prep} onChange={(e) => setPrep(Number(e.target.value))}>{[10, 15, 20, 25, 30, 40, 45, 60, 90, 120].map((n) => <option key={n} value={n}>{n} minutes</option>)}</select></label>}{(action === "REJECT" || action === "CANCEL") && <label>{action === "REJECT" ? "Reason for rejection" : "Reason for cancellation"}<textarea required maxLength={250} rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={action === "REJECT" ? "Let the customer know why you can’t fulfil this order" : "Tell the customer why this order is being cancelled"} /></label>}{action === "MARK_READY" && <p className="dialog-copy">{copy.body}</p>}{action === "RECORD_BOOKING" && <><label>Booking reference (optional)<input maxLength={128} value={reference} onChange={(e) => setReference(e.target.value)} placeholder="Reference from your delivery provider" /></label><p className="dialog-copy">{copy.body}</p></>}{(action === "CONFIRM_DELIVERY" || action === "COMPLETE_PICKUP" || action === "CONFIRM_PICKUP" || action === "START_PREPARING") && <p className="dialog-copy">{copy.body}</p>}{error && <p className="form-error">{error}</p>}<div className="modal-actions"><button className="btn btn-outline" type="button" onClick={onClose}>Go back</button><button className="btn btn-primary" disabled={busy}>{busy ? "Updating…" : copy.button} <CheckCircle2 size={16} /></button></div></form></Modal>;
 }

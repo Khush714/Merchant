@@ -2,17 +2,19 @@ import { and, desc, eq, isNotNull } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { orderEvents, orders } from "@/db/schema";
+import { recordOrderNotification } from "@/lib/customer-notifications";
 import { MAX_REVIEW_CHARS, feedbackDto, localFeedbackInbox } from "@/lib/feedback";
 import { getMarketplaceLink, marketplaceFetch, parseMarketplaceResponse, parseRemoteFeedbackInbox, parseRemoteFeedbackReply } from "@/lib/marketplace-bridge";
-import { ApiError, BODY_LIMITS, fail, readJson, requireBusiness, sameOrigin, textValue } from "@/lib/server";
+import { ApiError, BODY_LIMITS, fail, rateLimit, readJson, requireBusiness, sameOrigin, textValue } from "@/lib/server";
+import { isUuid } from "@/lib/validation/primitives";
 
 export const dynamic = "force-dynamic";
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Reviews inbox: paired listings read Marketplace; unpaired listings use local orders. */
 export async function GET(request: NextRequest) {
   try {
     sameOrigin(request);
+    await rateLimit(request, "feedback-read", 120);
     const { business } = await requireBusiness("feedback.write");
     if (await getMarketplaceLink(business.id)) {
       const remote = await marketplaceFetch(business.id, "/api/integration/merchant/orders/feedback/list");
@@ -37,6 +39,7 @@ export async function GET(request: NextRequest) {
 export async function PATCH(request: NextRequest) {
   try {
     sameOrigin(request);
+    await rateLimit(request, "feedback-write", 30);
     const { user, business } = await requireBusiness("feedback.write");
     const body = await readJson<{ id?: unknown; orderCode?: unknown; response?: unknown }>(request, BODY_LIMITS.feedback);
     const reply = textValue(body.response, MAX_REVIEW_CHARS);
@@ -54,7 +57,7 @@ export async function PATCH(request: NextRequest) {
     }
 
     const id = textValue(body.id, 50);
-    if (!uuid.test(id)) throw new ApiError("Order not found.", 404);
+    if (!isUuid(id)) throw new ApiError("Order not found.", 404);
     const feedback = await db.transaction(async (tx) => {
       const [order] = await tx.select().from(orders)
         .where(and(eq(orders.id, id), eq(orders.businessId, business.id))).limit(1).for("update");
@@ -67,6 +70,7 @@ export async function PATCH(request: NextRequest) {
       await tx.insert(orderEvents).values({ orderId: order.id, actorId: user.id, fromStatus: order.status, toStatus: order.status, reason: "Merchant replied to customer feedback" });
       return feedbackDto(updated);
     });
+    await recordOrderNotification({ orderId: id, kind: "feedback_reply" });
     return NextResponse.json({ feedback, proxied: false });
   } catch (error) { return fail(error, request); }
 }

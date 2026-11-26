@@ -4,8 +4,8 @@ import { db } from "@/db";
 import { businesses, users } from "@/db/schema";
 import { requireAdmin } from "@/lib/admin";
 import { ApiError, BODY_LIMITS, fail, readJson, recordAudit, textValue } from "@/lib/server";
+import { isUuid } from "@/lib/validation/primitives";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 type Outcome =
@@ -20,7 +20,7 @@ export async function POST(request: NextRequest) {
     const body = await readJson<{ businessId?: unknown; email?: unknown }>(request, BODY_LIMITS.admin);
     const businessId = textValue(body.businessId, 36);
     const email = textValue(body.email, 254).toLowerCase();
-    if (!UUID.test(businessId) || !EMAIL.test(email)) {
+    if (!isUuid(businessId) || !EMAIL.test(email)) {
       await recordAudit({ request, event: "admin.reassign_owner", outcome: "denied", detail: { reason: "invalid_request" } });
       throw new ApiError("Provide a valid business ID and destination email.");
     }

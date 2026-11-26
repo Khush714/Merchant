@@ -8,6 +8,7 @@ export const dynamic = "force-dynamic";
 /** Advisory compliance state for the active outlet. Missing items never gate orders or payouts. */
 export async function GET(request: NextRequest) {
   try {
+    await rateLimit(request, "compliance-read", 120);
     const { business } = await requireBusiness("compliance.read");
     const overview = await loadComplianceOverview(business.id);
     return NextResponse.json(overview, { headers: { "Cache-Control": "no-store" } });

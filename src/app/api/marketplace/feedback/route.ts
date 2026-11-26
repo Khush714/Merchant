@@ -4,9 +4,9 @@ import { db } from "@/db";
 import { orderEvents, orders } from "@/db/schema";
 import { MAX_REVIEW_CHARS, feedbackDto, ratingValue } from "@/lib/feedback";
 import { ApiError, BODY_LIMITS, fail, rateLimit, readJson, sameOrigin, sha256, textValue } from "@/lib/server";
+import { isUuid } from "@/lib/validation/primitives";
 
 export const dynamic = "force-dynamic";
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Token-scoped feedback for a completed first-party marketplace order. One review per order, immutable. */
 export async function POST(request: NextRequest) {
@@ -16,7 +16,7 @@ export async function POST(request: NextRequest) {
     const body = await readJson<{ orderId?: unknown; token?: unknown; rating?: unknown; review?: unknown }>(request, BODY_LIMITS.feedback);
     const orderId = textValue(body.orderId, 50), token = textValue(body.token, 128);
     const rating = ratingValue(body.rating), review = textValue(body.review, MAX_REVIEW_CHARS);
-    if (!uuid.test(orderId) || token.length < 32 || !/^[a-zA-Z0-9-]+$/.test(token) || rating === null) {
+    if (!isUuid(orderId) || token.length < 32 || !/^[a-zA-Z0-9-]+$/.test(token) || rating === null) {
       throw new ApiError("Please check your rating and try again.");
     }
 

@@ -148,6 +148,27 @@
       "when": 1795315200004,
       "tag": "0020_financial_operations",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1795315200005,
+      "tag": "0021_local_delivery_workflow",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1795315200006,
+      "tag": "0022_customer_notifications",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1795315200007,
+      "tag": "0023_query_indexes",
+      "breakpoints": true
     }
   ]
 }

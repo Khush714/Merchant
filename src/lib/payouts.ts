@@ -6,6 +6,7 @@ import { payoutAllocations, payouts, settlementLines, settlements } from "@/db/s
 import { marketplaceFetch } from "@/lib/marketplace-bridge";
 import { PayoutPayloadError, parsePayoutFeed } from "@/lib/payout-payload";
 import { ensureSettlementLines } from "@/lib/settlement-lines";
+import { invalidateBusinessReadCachesBestEffort } from "@/lib/cache";
 import { ApiError } from "@/lib/server";
 import type { PayoutInbox, PayoutRecord } from "@/lib/types";
 
@@ -111,6 +112,7 @@ export async function recordPayout(businessId: string, input: {
     }
     return row;
   });
+  await invalidateBusinessReadCachesBestEffort(businessId);
   return dto(result, allocated);
 }
 
@@ -144,17 +146,47 @@ export async function syncPayouts(businessId: string) {
     : [];
   const byExternal = new Map(matched.map((row) => [row.externalId, row.id]));
   let applied = 0;
-  for (const row of feed.payouts) {
-    const allocations = row.allocations.flatMap((line) => {
-      const id = byExternal.get(line.settlementExternalId);
-      return id ? [{ settlementId: id, amountPaise: line.amountPaise }] : [];
-    });
-    await recordPayout(businessId, {
-      reference: row.reference, methodLabel: row.methodLabel, status: row.status,
-      amountPaise: row.amountPaise, initiatedAt: row.initiatedAt, completedAt: row.completedAt,
-      source: "marketplace", allocations,
-    });
-    applied++;
-  }
+  await db.transaction(async (tx) => {
+    for (const row of feed.payouts) {
+      const allocations = row.allocations.flatMap((line) => {
+        const id = byExternal.get(line.settlementExternalId);
+        return id ? [{ settlementId: id, amountPaise: line.amountPaise }] : [];
+      });
+      if (allocations.length !== row.allocations.length) {
+        throw new ApiError("A selected settlement was not found for this outlet.", 404);
+      }
+      const initiatedAt = row.initiatedAt ? new Date(row.initiatedAt) : null;
+      const completedAt = row.completedAt ? new Date(row.completedAt) : null;
+      const [payoutRow] = await tx.insert(payouts).values({
+        businessId,
+        reference: row.reference,
+        methodLabel: row.methodLabel,
+        status: row.status,
+        amountPaise: row.amountPaise,
+        initiatedAt,
+        completedAt,
+        source: "marketplace",
+      }).onConflictDoUpdate({
+        target: [payouts.businessId, payouts.reference],
+        set: {
+          methodLabel: row.methodLabel,
+          status: row.status,
+          amountPaise: row.amountPaise,
+          initiatedAt,
+          completedAt,
+          source: "marketplace",
+          updatedAt: new Date(),
+        },
+      }).returning();
+      await tx.delete(payoutAllocations).where(eq(payoutAllocations.payoutId, payoutRow.id));
+      if (allocations.length) {
+        await tx.insert(payoutAllocations).values(allocations.map((line) => ({
+          businessId, payoutId: payoutRow.id, settlementId: line.settlementId, amountPaise: line.amountPaise,
+        })));
+      }
+      applied++;
+    }
+  });
+  if (applied > 0) await invalidateBusinessReadCachesBestEffort(businessId);
   return { available: true, received: feed.payouts.length, applied, message: "Payout mirror updated from Marketplace." };
 }

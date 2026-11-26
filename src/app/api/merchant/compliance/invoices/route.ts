@@ -16,6 +16,7 @@ function boundedInt(value: string | null, fallback: number, max: number, label: 
 /** Paired outlets see Marketplace mirrors; unpaired outlets see clearly labelled pro forma documents. */
 export async function GET(request: NextRequest) {
   try {
+    await rateLimit(request, "compliance-invoices-read", 120);
     const { business } = await requireBusiness("compliance.read");
     const params = request.nextUrl.searchParams;
     const sourceValue = params.get("source");

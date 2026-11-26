@@ -7,8 +7,9 @@
  */
 
 import { createHash } from "node:crypto";
+import { isSafeIntegerInRange, isoTimestamp } from "./validation/primitives.ts";
 import type {
-  ComplianceDocumentKind, ComplianceInput, InvoiceStatus, PayoutStatus,
+  ComplianceDocumentKind, InvoiceStatus, PayoutStatus,
   RemoteInvoice, RemotePayout, TaxRegime,
 } from "./types";
 
@@ -43,7 +44,7 @@ function requiredText(value: unknown, max: number, label: string): string {
 }
 
 function integer(value: unknown, label: string): number {
-  if (typeof value !== "number" || !Number.isSafeInteger(value)) fail(`${label} must be a whole number.`);
+  if (!isSafeIntegerInRange(value, Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER)) fail(`${label} must be a whole number.`);
   return value;
 }
 
@@ -56,9 +57,9 @@ function nonNegativeInteger(value: unknown, label: string, fallback?: number): n
 
 function isoDate(value: unknown, label: string): string {
   if (typeof value !== "string" || value.length > 40) fail(`${label} must be an ISO date.`);
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) fail(`${label} must be an ISO date.`);
-  return parsed.toISOString();
+  const parsed = isoTimestamp(value);
+  if (!parsed) fail(`${label} must be an ISO date.`);
+  return parsed;
 }
 
 export const COMPLIANCE_DOCUMENT_KINDS = [
@@ -345,6 +346,3 @@ export function parseRemoteInvoiceFeed(payload: unknown): RemoteInvoice[] {
   return rows.map(remoteInvoice);
 }
 
-export function normalizeComplianceInput(value: unknown): ComplianceInput {
-  return normalizeComplianceDetails(value);
-}

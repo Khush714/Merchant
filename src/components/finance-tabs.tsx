@@ -5,10 +5,20 @@
  * Mutations update that cache optimistically and revalidate in the background.
  */
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { AlertTriangle, CheckCircle2, CircleDollarSign, CreditCard, Download, FileText, Info, Play, Plus, RefreshCw, RotateCcw, ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { AlertTriangle, CheckCircle2, CircleDollarSign, CreditCard, Download, FileText, Info, Play, RefreshCw, RotateCcw, ShieldCheck } from "lucide-react";
 import { api } from "@/components/dialogs";
+import {
+  badge, errMessage, FeeForm, PayoutAutomationPanel, PayoutForm, RefundActions, RefundRequestForm,
+  StatementDetailView, StatementForm,
+} from "@/components/finance-tabs/parts";
 import { can, type AppRole } from "@/lib/roles";
+import {
+  type PayoutAutomationDto,
+  type PayoutBatchDto,
+  type PayoutCycle,
+  type PayoutSettingsDto,
+} from "@/lib/payout-automation-payload";
 import {
   money,
   type FeeScheduleDto,
@@ -16,7 +26,6 @@ import {
   type PayoutInbox,
   type ReconciliationReportDto,
   type RefundInbox,
-  type RefundRecord,
   type SettlementLineRecord,
   type StatementDetail,
   type StatementRecord,
@@ -49,20 +58,6 @@ const EMPTY_RECON: ReconciliationReportDto = {
   summary: { matchedSettlements: 0, allocatedSettlements: 0, openExceptions: 0 },
 };
 
-function badge(status: string) {
-  const value = status.toLowerCase();
-  const tone = ["settled", "paid", "completed", "approved", "resolved"].includes(value) ? ""
-    : ["failed", "rejected", "critical", "error"].includes(value) ? "bad" : "warn";
-  return <span className={`finance-badge ${tone}`}>{status.replaceAll("_", " ")}</span>;
-}
-function rupeesToPaise(value: string): number {
-  const amount = Number(value);
-  if (!Number.isFinite(amount) || amount < 0) return Number.NaN;
-  return Math.round(amount * 100);
-}
-function today() { return new Date().toISOString().slice(0, 10); }
-function monthStart() { return `${today().slice(0, 8)}01`; }
-function errMessage(error: unknown) { return error instanceof Error ? error.message : "Something went wrong."; }
 
 export function FinanceTabs({ active, role, demo, businessId, epoch, onChanged, notify }: Props) {
   const [finance, setFinance] = useState<FinanceSummary>(ZERO_FINANCE);
@@ -70,6 +65,9 @@ export function FinanceTabs({ active, role, demo, businessId, epoch, onChanged, 
   const [refunds, setRefunds] = useState<RefundInbox>(EMPTY_REFUNDS);
   const [statements, setStatements] = useState<StatementRecord[]>([]);
   const [payouts, setPayouts] = useState<PayoutInbox>(EMPTY_PAYOUTS);
+  const [automation, setAutomation] = useState<PayoutAutomationDto | null>(null);
+  const [automationBatch, setAutomationBatch] = useState<PayoutBatchDto | null>(null);
+  const [confirmingApproval, setConfirmingApproval] = useState(false);
   const [recon, setRecon] = useState<ReconciliationReportDto>(EMPTY_RECON);
   const [fee, setFee] = useState<FeeScheduleDto | null>(null);
   const [busy, setBusy] = useState(false);
@@ -79,15 +77,20 @@ export function FinanceTabs({ active, role, demo, businessId, epoch, onChanged, 
   const load = useCallback(async (signal: AbortSignal) => {
     if (demo || !businessId) return;
     setBusy(true);
-    const get = <T,>(path: string) => api<T>(path, { signal }).catch(() => null);
-    const [f, l, r, s, p, c, feeData] = await Promise.all([
-      get<FinanceSummary>("/api/merchant/finance"),
-      get<{ lines: SettlementLineRecord[] }>("/api/merchant/settlement-lines"),
-      get<RefundInbox>("/api/merchant/refunds"),
-      get<{ statements: StatementRecord[] }>("/api/merchant/statements"),
-      get<PayoutInbox>("/api/merchant/payouts"),
-      get<ReconciliationReportDto>("/api/merchant/reconciliation"),
-      get<{ schedule: FeeScheduleDto }>("/api/merchant/fees"),
+    const failures: string[] = [];
+    const get = <T,>(path: string, label: string) => api<T>(path, { signal }).catch(() => {
+      if (!signal.aborted) failures.push(label);
+      return null;
+    });
+    const [f, l, r, s, p, c, feeData, auto] = await Promise.all([
+      get<FinanceSummary>("/api/merchant/finance", "summary"),
+      get<{ lines: SettlementLineRecord[] }>("/api/merchant/settlement-lines", "settlement lines"),
+      get<RefundInbox>("/api/merchant/refunds", "refunds"),
+      get<{ statements: StatementRecord[] }>("/api/merchant/statements", "statements"),
+      get<PayoutInbox>("/api/merchant/payouts", "payouts"),
+      get<ReconciliationReportDto>("/api/merchant/reconciliation", "reconciliation"),
+      get<{ schedule: FeeScheduleDto }>("/api/merchant/fees", "fees"),
+      get<PayoutAutomationDto>("/api/merchant/payout-automation", "payout automation"),
     ]);
     if (signal.aborted) return;
     if (f) setFinance(f);
@@ -97,8 +100,10 @@ export function FinanceTabs({ active, role, demo, businessId, epoch, onChanged, 
     if (p) setPayouts(p);
     if (c) setRecon(c);
     if (feeData) setFee(feeData.schedule);
+    if (auto) setAutomation(auto);
     setBusy(false);
-  }, [demo, businessId]);
+    if (failures.length) notify(`Could not load ${failures.join(", ")}. Some finance data may be stale.`);
+  }, [demo, businessId, notify]);
 
   // Load every finance view once when Earnings opens. Tab clicks then render cached state.
   useEffect(() => {
@@ -126,6 +131,44 @@ export function FinanceTabs({ active, role, demo, businessId, epoch, onChanged, 
       changed();
     } catch (error) { notify(errMessage(error)); }
     finally { setActionBusy(""); }
+  }
+
+  async function automationPost<T>(path: string, body: unknown, success: string, key: string): Promise<T | null> {
+    if (actionBusy) return null;
+    setActionBusy(key);
+    try {
+      const result = await api<T>(path, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}),
+      });
+      notify(success);
+      changed();
+      return result;
+    } catch (error) { notify(errMessage(error)); return null; }
+    finally { setActionBusy(""); }
+  }
+
+  async function saveAutomationSettings(cycle: PayoutCycle, enabled: boolean) {
+    const result = await automationPost<{ settings: PayoutSettingsDto }>(
+      "/api/merchant/payout-automation/settings", { cycle, enabled },
+      "Payout cycle saved. Future previews use this schedule.", "payout-cycle",
+    );
+    if (result) setAutomation((current) => current ? { ...current, settings: result.settings } : current);
+  }
+
+  async function freezePayoutBatch() {
+    const result = await automationPost<{ batch: PayoutBatchDto }>(
+      "/api/merchant/payout-automation/batches", {},
+      "Payout preview frozen. Review the checksum before approving.", "payout-freeze",
+    );
+    if (result) { setAutomationBatch(result.batch); setConfirmingApproval(false); }
+  }
+
+  async function approvePayoutBatch(batch: PayoutBatchDto) {
+    const result = await automationPost<{ batch: PayoutBatchDto }>(
+      `/api/merchant/payout-automation/batches/${batch.reference}/approve`, { checksum: batch.checksum },
+      "Payout approved and queued. No bank transfer was created.", "payout-approve",
+    );
+    if (result) { setAutomationBatch(result.batch); setConfirmingApproval(false); }
   }
 
   async function openDetail(id: string) {
@@ -257,6 +300,19 @@ export function FinanceTabs({ active, role, demo, businessId, epoch, onChanged, 
   if (active === "payouts") {
     return <>
       {demo ? <div className="info-box">The payout ledger appears here once you leave demo mode.</div> : <>
+        {businessId && <PayoutAutomationPanel
+          key={`${automation?.settings.cycle ?? "none"}:${automation?.settings.enabled ?? "none"}:${automation?.settings.updatedAt ?? "new"}`}
+          data={automation}
+          batch={automationBatch}
+          canWrite={canFinance}
+          busy={busy || !!actionBusy}
+          confirming={confirmingApproval}
+          onConfirmChange={setConfirmingApproval}
+          onSettings={(cycle, enabled) => void saveAutomationSettings(cycle, enabled)}
+          onRefresh={() => { const controller = new AbortController(); void load(controller.signal); }}
+          onFreeze={() => void freezePayoutBatch()}
+          onApprove={(batch) => void approvePayoutBatch(batch)}
+        />}
         <div className="earnings-grid revenue-stats">
           <div className="metric-card"><span className="metric-title">Recorded payouts</span><strong className="metric-value">{money(payouts.summary.totalPaise)}</strong></div>
           <div className="metric-card"><span className="metric-title">Completed</span><strong className="metric-value">{money(payouts.summary.completedPaise)}</strong></div>
@@ -309,127 +365,3 @@ export function FinanceTabs({ active, role, demo, businessId, epoch, onChanged, 
   return null;
 }
 
-// ---------------------------------------------------------------- form helpers
-
-function RefundRequestForm({ busy, onSubmit }: { busy: boolean; onSubmit: (orderNumber: number, amountPaise: number, reason: string) => void }) {
-  const [orderNumber, setOrderNumber] = useState("");
-  const [amount, setAmount] = useState("");
-  const [reason, setReason] = useState("");
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    const amountPaise = rupeesToPaise(amount);
-    const number = Number(orderNumber);
-    if (!Number.isSafeInteger(number) || !Number.isFinite(amountPaise) || amountPaise <= 0 || !reason.trim()) return;
-    onSubmit(number, amountPaise, reason.trim());
-    setOrderNumber(""); setAmount(""); setReason("");
-  }
-  return <form className="finance-form" onSubmit={submit}>
-    <label>Order number<input inputMode="numeric" value={orderNumber} onChange={(e) => setOrderNumber(e.target.value.replace(/\D/g, ""))} placeholder="2847" required /></label>
-    <label>Amount (₹)<input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="250.00" required /></label>
-    <label>Reason<input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={250} placeholder="Customer requested cancellation" required /></label>
-    <button className="btn btn-outline" type="submit" disabled={busy}><Plus size={15} /> {busy ? "Creating…" : "Request refund"}</button>
-  </form>;
-}
-
-function RefundActions({ row, canWrite, busy, run }: {
-  row: RefundRecord; canWrite: boolean; busy: string; run: (path: string, body: unknown, success: string, key: string) => Promise<void>;
-}) {
-  if (!canWrite) return <>{badge(row.status)}</>;
-  if (row.status === "requested") return <span className="finance-actions">
-    <button className="btn btn-outline" disabled={!!busy} onClick={() => void run(`/api/merchant/refunds/${row.id}/review`, { action: "approve" }, "Refund approved. No money has moved yet.", `refund-${row.id}`)}>Approve</button>
-    <button className="btn btn-outline" disabled={!!busy} onClick={() => void run(`/api/merchant/refunds/${row.id}/review`, { action: "reject" }, "Refund rejected.", `refund-${row.id}`)}>Reject</button>
-  </span>;
-  if (row.status === "approved") return <button className="btn btn-primary" disabled={!!busy} onClick={() => {
-    if (!window.confirm(`Settle ${money(row.amountPaise)} refund for order #${row.orderNumber}? This contacts the payment provider where configured.`)) return;
-    void run(`/api/merchant/refunds/${row.id}/settle`, {}, "Refund settled.", `refund-${row.id}`);
-  }}>{busy === `refund-${row.id}` ? "Settling…" : "Settle"}</button>;
-  return <>{badge(row.status)}</>;
-}
-
-function StatementForm({ busy, onSubmit }: { busy: boolean; onSubmit: (from: string, to: string) => void }) {
-  const [from, setFrom] = useState(monthStart());
-  const [to, setTo] = useState(today());
-  return <form className="finance-form" onSubmit={(event) => {
-    event.preventDefault();
-    if (from && to && from <= to) onSubmit(from, to);
-  }}>
-    <label>From<input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} required /></label>
-    <label>To<input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} required /></label>
-    <button className="btn btn-primary" type="submit" disabled={busy}><FileText size={15} /> {busy ? "Generating…" : "Generate statement"}</button>
-  </form>;
-}
-
-function StatementDetailView({ detail }: { detail: StatementDetail }) {
-  return <div className="variant-panel">
-    <div className="finance-row total"><span>Net settled <small>{detail.lineCount} lines · checksum {detail.checksum}</small></span><strong>{money(detail.netPaise)}</strong></div>
-    {detail.lines.length ? <div className="finance-table" style={{ marginTop: 8 }}>
-      <div className="finance-table-head" style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 100px 100px 100px" }}><span>Order</span><span>Gross</span><span>Fees</span><span>Net</span></div>
-      {detail.lines.map((line) => <div className="finance-table-row" style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 100px 100px 100px" }} key={line.id}>
-        <span>#{line.orderNumber || line.settlementId.slice(0, 8)}</span>
-        <span>{money(line.grossPaise)}</span>
-        <span>{money(line.commissionPaise + line.gatewayFeePaise + line.taxPaise + line.refundPaise)}</span>
-        <span><strong>{money(line.netPaise)}</strong></span>
-      </div>)}
-    </div> : <div className="info-box">No line items are linked to this statement.</div>}
-  </div>;
-}
-
-function PayoutForm({ lines, busy, onSubmit }: {
-  lines: SettlementLineRecord[];
-  busy: boolean;
-  onSubmit: (body: Record<string, unknown>) => void;
-}) {
-  const [reference, setReference] = useState("");
-  const [method, setMethod] = useState("");
-  const [amount, setAmount] = useState("");
-  const [status, setStatus] = useState("paid");
-  const [settlementId, setSettlementId] = useState("");
-  const selected = useMemo(() => lines.find((line) => line.settlementId === settlementId), [lines, settlementId]);
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    const amountPaise = rupeesToPaise(amount);
-    if (!reference.trim() || !Number.isFinite(amountPaise) || amountPaise <= 0) return;
-    const allocations = settlementId && selected ? [{ settlementId, amountPaise: Math.min(amountPaise, selected.netPaise) }] : [];
-    onSubmit({ reference: reference.trim(), methodLabel: method.trim(), status, amountPaise, allocations });
-    setReference(""); setMethod(""); setAmount(""); setSettlementId("");
-  }
-  return <form className="finance-form" onSubmit={submit}>
-    <label>Reference<input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={128} placeholder="UTR / bank ref" required /></label>
-    <label>Method<input value={method} onChange={(e) => setMethod(e.target.value)} maxLength={120} placeholder="Bank ****1234" /></label>
-    <label>Amount (₹)<input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="940.00" required /></label>
-    <label>Status<select value={status} onChange={(e) => setStatus(e.target.value)}>
-      <option value="scheduled">Scheduled</option><option value="processing">Processing</option>
-      <option value="paid">Paid</option><option value="failed">Failed</option>
-    </select></label>
-    <label>Apply to settlement<select value={settlementId} onChange={(e) => setSettlementId(e.target.value)}>
-      <option value="">None</option>
-      {lines.map((line) => <option key={line.settlementId} value={line.settlementId}>#{line.orderNumber || line.id.slice(0, 8)} · {money(line.netPaise)}</option>)}
-    </select></label>
-    <button className="btn btn-primary" type="submit" disabled={busy}><Plus size={15} /> {busy ? "Saving…" : "Record payout"}</button>
-  </form>;
-}
-
-function FeeForm({ fee, busy, onSubmit }: { fee: FeeScheduleDto | null; busy: boolean; onSubmit: (body: Record<string, unknown>) => void }) {
-  const [commissionBps, setCommissionBps] = useState(String(fee?.commissionBps ?? 0));
-  const [platformFixed, setPlatformFixed] = useState(fee ? String(fee.platformFixedPaise / 100) : "0");
-  const [gatewayBps, setGatewayBps] = useState(String(fee?.gatewayBps ?? 0));
-  const [gatewayFixed, setGatewayFixed] = useState(fee ? String(fee.gatewayFixedPaise / 100) : "0");
-  const [gstBps, setGstBps] = useState(String(fee?.gstBps ?? 0));
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    const platformFixedPaise = rupeesToPaise(platformFixed);
-    const gatewayFixedPaise = rupeesToPaise(gatewayFixed);
-    const values = [commissionBps, gatewayBps, gstBps].map(Number);
-    if (values.some((value) => !Number.isSafeInteger(value) || value < 0 || value > 10_000)) return;
-    if (!Number.isFinite(platformFixedPaise) || !Number.isFinite(gatewayFixedPaise)) return;
-    onSubmit({ commissionBps: values[0], platformFixedPaise, gatewayBps: values[1], gatewayFixedPaise, gstBps: values[2] });
-  }
-  return <form className="finance-form" onSubmit={submit}>
-    <label>Commission (bps)<input inputMode="numeric" value={commissionBps} onChange={(e) => setCommissionBps(e.target.value.replace(/\D/g, ""))} /></label>
-    <label>Platform fixed (₹)<input inputMode="decimal" value={platformFixed} onChange={(e) => setPlatformFixed(e.target.value)} /></label>
-    <label>Gateway (bps)<input inputMode="numeric" value={gatewayBps} onChange={(e) => setGatewayBps(e.target.value.replace(/\D/g, ""))} /></label>
-    <label>Gateway fixed (₹)<input inputMode="decimal" value={gatewayFixed} onChange={(e) => setGatewayFixed(e.target.value)} /></label>
-    <label>Tax on fees (bps)<input inputMode="numeric" value={gstBps} onChange={(e) => setGstBps(e.target.value.replace(/\D/g, ""))} /></label>
-    <button className="btn btn-primary" type="submit" disabled={busy}><Info size={15} /> {busy ? "Saving…" : "Save fee schedule"}</button>
-  </form>;
-}

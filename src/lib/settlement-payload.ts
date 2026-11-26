@@ -3,6 +3,8 @@
  * same rules can be exercised directly in tests; the sync service turns failures into API errors.
  */
 
+import { CONTROL_CHARS, isSafeIntegerInRange, isoTimestamp } from "./validation/primitives.ts";
+
 export type SettlementStatus = "pending" | "paid" | "failed" | "reversed";
 
 export type ParsedSettlement = {
@@ -45,19 +47,20 @@ function record(value: unknown, label: string): Record<string, unknown> {
 function text(value: unknown, label: string, max: number, pattern?: RegExp): string {
   if (typeof value !== "string" || value.length > max) fail(`${label} is invalid.`);
   if (pattern && !pattern.test(value)) fail(`${label} is invalid.`);
-  if (/[\u0000-\u001f\u007f]/.test(value)) fail(`${label} contains control characters.`);
+  if (CONTROL_CHARS.test(value)) fail(`${label} contains control characters.`);
   return value;
 }
 
 function integer(value: unknown, label: string, min: number, max: number): number {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max) fail(`${label} is invalid.`);
+  if (!isSafeIntegerInRange(value, min, max)) fail(`${label} is invalid.`);
   return value;
 }
 
 function timestamp(value: unknown, label: string, required = true): string | null {
   if (value === null && !required) return null;
-  if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) fail(`${label} must be an ISO timestamp.`);
-  return new Date(value).toISOString();
+  const parsed = isoTimestamp(value);
+  if (!parsed) fail(`${label} must be an ISO timestamp.`);
+  return parsed;
 }
 
 function status(value: unknown): SettlementStatus {

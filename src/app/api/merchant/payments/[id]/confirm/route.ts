@@ -2,9 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { getMarketplaceLink } from "@/lib/marketplace-bridge";
 import { confirmPaymentAttempt } from "@/lib/payment-confirmation";
 import { ApiError, fail, rateLimit, readJson, requireBusiness, sameOrigin } from "@/lib/server";
+import { isUuid } from "@/lib/validation/primitives";
 
 export const dynamic = "force-dynamic";
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Owner-only manual confirmation of a local payment attempt. Never available for paired outlets. */
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -13,7 +13,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     await rateLimit(request, "payment-confirm", 20);
     const { user, business } = await requireBusiness("payments.write");
     const { id } = await params;
-    if (!uuid.test(id)) throw new ApiError("Invalid payment attempt.", 400);
+    if (!isUuid(id)) throw new ApiError("Invalid payment attempt.", 400);
     if (await getMarketplaceLink(business.id)) {
       throw new ApiError("Payments for this outlet are managed by Savour Marketplace.", 409);
     }

@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { orders } from "@/db/schema";
 import { getMarketplaceLink, marketplaceFetch, parseMarketplaceResponse, parseRemoteSyncVersion } from "@/lib/marketplace-bridge";
-import { fail, requireBusiness } from "@/lib/server";
+import { fail, rateLimit, requireBusiness } from "@/lib/server";
 import { workspaceSyncVersion, type WorkspaceSyncSnapshot } from "@/lib/sync-version";
 
 export const dynamic = "force-dynamic";
@@ -15,6 +15,7 @@ export const dynamic = "force-dynamic";
  */
 export async function GET(request: NextRequest) {
   try {
+    await rateLimit(request, "changes-read", 180);
     const { business } = await requireBusiness("orders.read");
     if (await getMarketplaceLink(business.id)) {
       const remote = await marketplaceFetch(business.id, "/api/integration/merchant/changes");

@@ -4,7 +4,7 @@ import { db } from "@/db";
 import { orders, paymentAttempts } from "@/db/schema";
 import { getMarketplaceLink } from "@/lib/marketplace-bridge";
 import { isPaymentState, PAYMENT_STATES, type PaymentState } from "@/lib/payment-state";
-import { ApiError, fail, requireBusiness } from "@/lib/server";
+import { ApiError, fail, rateLimit, requireBusiness } from "@/lib/server";
 import type { PaymentAttempt, PaymentInbox } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -12,6 +12,7 @@ export const dynamic = "force-dynamic";
 /** Local payment attempts for the active outlet. Paired outlets stay Marketplace-owned. */
 export async function GET(request: NextRequest) {
   try {
+    await rateLimit(request, "payments-read", 120);
     const { business } = await requireBusiness("payments.read");
     const emptyCounts = Object.fromEntries(PAYMENT_STATES.map((state) => [state, 0])) as Record<PaymentState, number>;
     if (await getMarketplaceLink(business.id)) {

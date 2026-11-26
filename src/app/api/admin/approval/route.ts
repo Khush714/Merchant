@@ -4,13 +4,14 @@ import { db } from "@/db";
 import { businesses } from "@/db/schema";
 import { requireAdmin } from "@/lib/admin";
 import { ApiError, BODY_LIMITS, fail, readJson, recordAudit } from "@/lib/server";
+import { isUuid } from "@/lib/validation/primitives";
 
 // Service-to-service approval hook. Never expose the token to a browser.
 export async function POST(request: NextRequest) {
   try {
     await requireAdmin(request, "admin.approval", "approval");
     const body = await readJson(request, BODY_LIMITS.admin);
-    if (typeof body.businessId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.businessId) || !["approved", "rejected"].includes(body.status)) {
+    if (typeof body.businessId !== "string" || !isUuid(body.businessId) || !["approved", "rejected"].includes(body.status)) {
       await recordAudit({ request, event: "admin.approval", outcome: "denied", detail: { reason: "invalid_request" } });
       throw new ApiError("Invalid approval request.");
     }

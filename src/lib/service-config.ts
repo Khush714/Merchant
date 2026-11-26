@@ -7,6 +7,7 @@
  * keeps the legacy single daily window, so existing outlets need no migration
  * of their working schedule.
  */
+import { isUuid } from "./validation/primitives.ts";
 
 export type DeliveryZone = {
   id: string;
@@ -43,7 +44,6 @@ const MAX_ZONES = 20;
 const MAX_DAY_PARTS = 12;
 const MAX_DAY_PART_ITEMS = 200;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
 type Row = Record<string, unknown>;
@@ -112,7 +112,7 @@ export function parseDeliveryZones(value: unknown): DeliveryZone[] {
   return value.map((entry) => {
     const input = row(entry, "delivery zone");
     const id = cleanText(input.id, "zone id", 64);
-    if (!UUID.test(id) || seen.has(id)) throw new Error("Delivery zones need unique ids. Refresh and try again.");
+    if (!isUuid(id) || seen.has(id)) throw new Error("Delivery zones need unique ids. Refresh and try again.");
     seen.add(id);
     return {
       id,
@@ -146,7 +146,7 @@ export function parseDayParts(value: unknown): DayPart[] {
   return value.map((entry) => {
     const input = row(entry, "day part");
     const id = cleanText(input.id, "day part id", 64);
-    if (!UUID.test(id) || seen.has(id)) throw new Error("Day parts need unique ids. Refresh and try again.");
+    if (!isUuid(id) || seen.has(id)) throw new Error("Day parts need unique ids. Refresh and try again.");
     seen.add(id);
     const opensAt = time(input.opensAt, "start time");
     const closesAt = time(input.closesAt, "end time");

@@ -7,6 +7,7 @@ export const dynamic = "force-dynamic";
 /** Payout ledger. Marketplace has no payout feed yet, so local rows are plainly labelled manual. */
 export async function GET(request: NextRequest) {
   try {
+    await rateLimit(request, "payouts-read", 120);
     const { business } = await requireBusiness("settlements.read");
     return NextResponse.json(await listPayouts(business.id), { headers: { "Cache-Control": "no-store" } });
   } catch (error) { return fail(error, request); }

@@ -36,6 +36,9 @@ const PAIRS = [
   ["0018_compliance_money_docs", "20261125000000_compliance_money_docs"],
   ["0019_payment_ledger", "20261126000000_payment_ledger"],
   ["0020_financial_operations", "20261127000000_financial_operations"],
+  ["0021_local_delivery_workflow", "20261128000000_local_delivery_workflow"],
+  ["0022_customer_notifications", "20261129000000_customer_notifications"],
+  ["0023_query_indexes", "20261130000000_query_indexes"],
 ];
 
 // Supabase only: a superseded OAuth experiment that the next bridge migration drops.

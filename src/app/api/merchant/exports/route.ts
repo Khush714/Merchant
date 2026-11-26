@@ -5,7 +5,7 @@ import { settlements } from "@/db/schema";
 import { csvDocument, csvRow, exportFilename, paiseDecimal } from "@/lib/csv";
 import { normalizeRevenueRange } from "@/lib/revenue";
 import { loadRevenueSummary } from "@/lib/revenue-data";
-import { ApiError, fail, requireBusiness } from "@/lib/server";
+import { ApiError, fail, rateLimit, requireBusiness } from "@/lib/server";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +26,7 @@ function csvResponse(csv: string, filename: string): Response {
 /** Downloadable statements use the same permissions and date range as the on-screen reports. */
 export async function GET(request: NextRequest) {
   try {
+    await rateLimit(request, "exports-read", 30);
     const { business } = await requireBusiness("settlements.read");
     const params = request.nextUrl.searchParams;
     const type = params.get("type");

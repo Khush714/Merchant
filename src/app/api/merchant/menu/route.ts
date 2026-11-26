@@ -11,10 +11,11 @@ import {
   parseRemoteMenuModifierGroups,
   parseRemoteOk,
 } from "@/lib/marketplace-bridge";
-import { ApiError, BODY_LIMITS, fail, readJson, requireBusiness, sameOrigin, textValue } from "@/lib/server";
+import { invalidateBusinessReadCachesBestEffort } from "@/lib/cache";
+import { ApiError, BODY_LIMITS, fail, rateLimit, readJson, requireBusiness, sameOrigin, textValue } from "@/lib/server";
+import { isUuid } from "@/lib/validation/primitives";
 
 export const dynamic = "force-dynamic";
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function values(body: Record<string, unknown>) {
   const name = textValue(body.name, 120), description = textValue(body.description, 500), category = textValue(body.category, 80) || "Other", imageUrl = textValue(body.imageUrl, 1000);
@@ -28,7 +29,7 @@ function values(body: Record<string, unknown>) {
     throw new ApiError("Enter a stock quantity between 0 and 100000, or leave it blank for untracked stock.");
   }
   const modifierGroupIds = Array.isArray(body.modifierGroupIds) ? body.modifierGroupIds.map(String) : [];
-  if (modifierGroupIds.length > 50 || modifierGroupIds.some((id) => !uuid.test(id))) throw new ApiError("Invalid modifier groups.");
+  if (modifierGroupIds.length > 50 || modifierGroupIds.some((id) => !isUuid(id))) throw new ApiError("Invalid modifier groups.");
   return { name, description, category, imageUrl, price, dietary, stockQuantity, modifierGroupIds };
 }
 
@@ -58,6 +59,7 @@ async function localItem(row: typeof menuItems.$inferSelect, links: { menuItemId
 
 export async function GET(request: NextRequest) {
   try {
+    await rateLimit(request, "menu-read", 120);
     const { business } = await requireBusiness("menu.read");
     if (await getMarketplaceLink(business.id)) {
       const remote = await marketplaceFetch(business.id, "/api/integration/merchant/menu/items");
@@ -78,10 +80,11 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    sameOrigin(request); const { business } = await requireBusiness("menu.write"); const body = await readJson(request, BODY_LIMITS.menu);
+    sameOrigin(request); await rateLimit(request, "menu-write", 30); const { business } = await requireBusiness("menu.write"); const body = await readJson(request, BODY_LIMITS.menu);
     if (await getMarketplaceLink(business.id)) {
       const remote = await marketplaceFetch(business.id, "/api/integration/merchant/menu/items", { method: "POST", body: JSON.stringify(body) });
       const item = parseMarketplaceResponse(remote, (payload) => parseRemoteMenu(payload, business.id));
+      await invalidateBusinessReadCachesBestEffort(business.id);
       return NextResponse.json({ item }, { status: 201 });
     }
     const parsed = values(body);
@@ -90,30 +93,33 @@ export async function POST(request: NextRequest) {
       price: parsed.price, dietary: parsed.dietary, stockQuantity: parsed.stockQuantity, businessId: business.id,
     }).returning();
     await setLocalLinks(business.id, item.id, parsed.modifierGroupIds);
+    await invalidateBusinessReadCachesBestEffort(business.id);
     return NextResponse.json({ item: await localItem(item, parsed.modifierGroupIds.map((modifierGroupId) => ({ menuItemId: item.id, modifierGroupId }))) }, { status: 201 });
   } catch (error) { return fail(error, request); }
 }
 
 export async function PATCH(request: NextRequest) {
   try {
-    sameOrigin(request); const body = await readJson(request, BODY_LIMITS.menu);
+    sameOrigin(request); await rateLimit(request, "menu-write", 30); const body = await readJson(request, BODY_LIMITS.menu);
     // Availability is the one menu change Servers are allowed to make; editing or
     // archiving an item still requires full menu access.
     const { business } = await requireBusiness(body.action === "availability" ? "menu.availability" : "menu.write");
     if (await getMarketplaceLink(business.id)) {
       const remote = await marketplaceFetch(business.id, "/api/integration/merchant/menu/items", { method: "PATCH", body: JSON.stringify(body) });
       const item = parseMarketplaceResponse(remote, (payload) => parseRemoteMenu(payload, business.id));
+      await invalidateBusinessReadCachesBestEffort(business.id);
       return NextResponse.json({ item });
     }
-    if (typeof body.id !== "string" || !uuid.test(body.id)) throw new ApiError("Invalid item.");
+    if (typeof body.id !== "string" || !isUuid(body.id)) throw new ApiError("Invalid item.");
     const scope = and(eq(menuItems.id, body.id), eq(menuItems.businessId, business.id), eq(menuItems.archived, false));
     const [existing] = await db.select().from(menuItems).where(scope).limit(1);
     if (!existing) throw new ApiError("Item not found.", 404);
     if (body.action === "modifier-groups") {
       if (!Array.isArray(body.modifierGroupIds)) throw new ApiError("Invalid modifier groups.");
       const ids = body.modifierGroupIds.map(String);
-      if (ids.length > 50 || ids.some((id) => !uuid.test(id))) throw new ApiError("Invalid modifier groups.");
+      if (ids.length > 50 || ids.some((id) => !isUuid(id))) throw new ApiError("Invalid modifier groups.");
       await setLocalLinks(business.id, body.id, ids);
+      await invalidateBusinessReadCachesBestEffort(business.id);
       return NextResponse.json({ item: await localItem(existing, ids.map((modifierGroupId) => ({ menuItemId: existing.id, modifierGroupId }))) });
     }
     const changes = body.action === "availability"
@@ -129,21 +135,24 @@ export async function PATCH(request: NextRequest) {
     if (parsed) await setLocalLinks(business.id, item.id, parsed.modifierGroupIds);
     const links = await db.select({ menuItemId: menuItemModifierGroups.menuItemId, modifierGroupId: menuItemModifierGroups.modifierGroupId })
       .from(menuItemModifierGroups).where(eq(menuItemModifierGroups.menuItemId, item.id));
+    await invalidateBusinessReadCachesBestEffort(business.id);
     return NextResponse.json({ item: await localItem(item, links) });
   } catch (error) { return fail(error, request); }
 }
 
 export async function DELETE(request: NextRequest) {
   try {
-    sameOrigin(request); const { business } = await requireBusiness("menu.write"); const body = await readJson(request, BODY_LIMITS.menu);
+    sameOrigin(request); await rateLimit(request, "menu-write", 30); const { business } = await requireBusiness("menu.write"); const body = await readJson(request, BODY_LIMITS.menu);
     if (await getMarketplaceLink(business.id)) {
       const remote = await marketplaceFetch(business.id, "/api/integration/merchant/menu/items", { method: "DELETE", body: JSON.stringify(body) });
       parseMarketplaceResponse(remote, parseRemoteOk);
+      await invalidateBusinessReadCachesBestEffort(business.id);
       return NextResponse.json({ ok: true });
     }
-    if (typeof body.id !== "string" || !uuid.test(body.id)) throw new ApiError("Invalid item.");
+    if (typeof body.id !== "string" || !isUuid(body.id)) throw new ApiError("Invalid item.");
     const [item] = await db.update(menuItems).set({ archived: true, available: false, updatedAt: new Date() }).where(and(eq(menuItems.id, body.id), eq(menuItems.businessId, business.id), eq(menuItems.archived, false))).returning();
     if (!item) throw new ApiError("Item not found.", 404);
+    await invalidateBusinessReadCachesBestEffort(business.id);
     return NextResponse.json({ ok: true });
   } catch (error) { return fail(error, request); }
 }

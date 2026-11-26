@@ -1,12 +1,11 @@
 import "server-only";
 
 import type { orders } from "@/db/schema";
-import { FEEDBACK_WINDOW_DAYS, MAX_REVIEW_CHARS, normalizeRemoteFeedback } from "@/lib/marketplace-payload";
+import { FEEDBACK_WINDOW_DAYS, MAX_REVIEW_CHARS } from "@/lib/marketplace-payload";
 import { localReviewThemes } from "@/lib/review-themes";
 import type { FeedbackSummary, Review, ReviewInbox } from "@/lib/types";
 
 export { FEEDBACK_WINDOW_DAYS, MAX_REVIEW_CHARS };
-export const remoteFeedback = normalizeRemoteFeedback;
 
 type FeedbackColumns = Pick<typeof orders.$inferSelect, "rating" | "review" | "feedbackAt" | "merchantResponse" | "merchantRespondedAt">;
 type LocalReviewRow = FeedbackColumns & { id: string };
@@ -28,10 +27,6 @@ export function reviewDto(row: LocalReviewRow): Review {
 
 export function ratingValue(value: unknown): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 5 ? value : null;
-}
-
-export function emptyFeedbackSummary(available = false): FeedbackSummary {
-  return { available, windowDays: FEEDBACK_WINDOW_DAYS, averageRating: null, reviewCount: 0, badOrders: 0, pendingReplies: 0 };
 }
 
 /** Unpaired-only inbox: summary and themes come from local orders, never from a paired listing. */

@@ -3,6 +3,7 @@ import "server-only";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { businessMarketplaceLinks, settlements } from "@/db/schema";
+import { invalidateBusinessReadCachesBestEffort } from "@/lib/cache";
 import { marketplaceFetch } from "@/lib/marketplace-bridge";
 import { ApiError } from "@/lib/server";
 import { MAX_SETTLEMENTS, parseSettlementPage, SettlementPayloadError, type ParsedSettlement } from "@/lib/settlement-payload";
@@ -77,27 +78,14 @@ async function runSync(businessId: string, options: { force?: boolean; minInterv
   const applied = await db.transaction(async (tx) => {
     let count = 0;
     // Re-read the link inside the transaction so a successful sync stamps both fields together.
-    for (const row of rows) {
-      const sourceUpdatedAt = new Date(row.updatedAt);
-      const result = await tx.insert(settlements).values({
-        businessId,
-        externalId: row.externalId,
-        marketplaceOrderId: row.marketplaceOrderId,
-        orderNumber: row.orderNumber,
-        netAmount: row.netPaise,
-        grossAmount: row.grossPaise,
-        commissionAmount: row.commissionPaise,
-        refundAmount: row.refundPaise,
-        adjustmentAmount: row.adjustmentPaise,
-        currency: row.currency,
-        status: row.status,
-        reference: row.reference,
-        paidAt: row.paidAt ? new Date(row.paidAt) : null,
-        sourceUpdatedAt,
-      }).onConflictDoUpdate({
-        target: [settlements.businessId, settlements.marketplaceOrderId],
-        set: {
+    for (let i = 0; i < rows.length; i += 200) {
+      const chunk = rows.slice(i, i + 200);
+      const values = chunk.map((row) => {
+        const sourceUpdatedAt = new Date(row.updatedAt);
+        return {
+          businessId,
           externalId: row.externalId,
+          marketplaceOrderId: row.marketplaceOrderId,
           orderNumber: row.orderNumber,
           netAmount: row.netPaise,
           grossAmount: row.grossPaise,
@@ -109,10 +97,27 @@ async function runSync(businessId: string, options: { force?: boolean; minInterv
           reference: row.reference,
           paidAt: row.paidAt ? new Date(row.paidAt) : null,
           sourceUpdatedAt,
+        };
+      });
+      const result = await tx.insert(settlements).values(values).onConflictDoUpdate({
+        target: [settlements.businessId, settlements.marketplaceOrderId],
+        set: {
+          externalId: sql`excluded.external_id`,
+          orderNumber: sql`excluded.order_number`,
+          netAmount: sql`excluded.amount`,
+          grossAmount: sql`excluded.gross_amount`,
+          commissionAmount: sql`excluded.commission_amount`,
+          refundAmount: sql`excluded.refund_amount`,
+          adjustmentAmount: sql`excluded.adjustment_amount`,
+          currency: sql`excluded.currency`,
+          status: sql`excluded.status`,
+          reference: sql`excluded.reference`,
+          paidAt: sql`excluded.paid_at`,
+          sourceUpdatedAt: sql`excluded.source_updated_at`,
         },
-        where: sql`${settlements.sourceUpdatedAt} is null or ${settlements.sourceUpdatedAt} < ${sourceUpdatedAt}`,
+        where: sql`${settlements.sourceUpdatedAt} is null or ${settlements.sourceUpdatedAt} < excluded.source_updated_at`,
       }).returning({ id: settlements.id });
-      if (result.length) count++;
+      count += result.length;
     }
     await tx.update(businessMarketplaceLinks)
       .set({ settlementSyncAttemptedAt: syncedAt, settlementsSyncedAt: syncedAt })
@@ -128,7 +133,10 @@ async function runSync(businessId: string, options: { force?: boolean; minInterv
 export async function syncMarketplaceSettlements(businessId: string, options: { force?: boolean; minIntervalMs?: number } = {}): Promise<SettlementSyncResult> {
   const existing = inFlight.get(businessId);
   if (existing) return existing;
-  const task = runSync(businessId, options).finally(() => { inFlight.delete(businessId); });
+  const task = runSync(businessId, options).then(async (result) => {
+    if (!result.throttled) await invalidateBusinessReadCachesBestEffort(businessId);
+    return result;
+  }).finally(() => { inFlight.delete(businessId); });
   inFlight.set(businessId, task);
   return task;
 }

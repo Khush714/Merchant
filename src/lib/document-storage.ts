@@ -81,7 +81,7 @@ async function storageFetch(path: string, init: RequestInit): Promise<Response> 
 
 async function storageError(response: Response, fallback: string): Promise<never> {
   const payload = await response.json().catch(() => null) as { message?: string; error?: string } | null;
-  throw new ApiError(payload?.message ?? payload?.error ?? fallback, response.status >= 500 ? 502 : response.status);
+  throw new ApiError(String(payload?.message ?? payload?.error ?? fallback).slice(0, 300), response.status >= 500 ? 502 : response.status);
 }
 
 export async function uploadDocumentObject(storageKey: string, encrypted: Uint8Array): Promise<void> {

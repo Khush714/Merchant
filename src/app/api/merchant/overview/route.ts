@@ -2,12 +2,14 @@ import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { orders, settlements } from "@/db/schema";
+import { cacheGet, cacheSet, merchantCacheKey } from "@/lib/cache";
 import { FEEDBACK_WINDOW_DAYS } from "@/lib/feedback";
 import { applyRemoteRestaurant, parseRemoteOverview } from "@/lib/marketplace-payload";
 import { getMarketplaceLink, marketplaceFetch, parseMarketplaceResponse } from "@/lib/marketplace-bridge";
 import { can } from "@/lib/roles";
-import { ApiError, fail, recordAudit, requireBusiness } from "@/lib/server";
+import { ApiError, fail, rateLimit, recordAudit, requireBusiness } from "@/lib/server";
 import { syncMarketplaceSettlements } from "@/lib/settlements";
+import { reconcileExpiredPause } from "@/lib/store-pause";
 import { logError } from "@/lib/telemetry";
 import type { FeedbackSummary, Settlement, SettlementSync, SettlementTotals } from "@/lib/types";
 
@@ -59,8 +61,15 @@ async function savedTotals(businessId: string): Promise<SettlementTotals> {
 
 export async function GET(request: NextRequest) {
   try {
-    const { business, role } = await requireBusiness("overview.read");
+    await rateLimit(request, "overview-read", 120);
+    const { business: storedBusiness, role } = await requireBusiness("overview.read");
+    // A timed pause has no cron: the first read after it lapses pushes the
+    // matching upstream resume and clears the local overlay.
+    const business = await reconcileExpiredPause(storedBusiness);
     const canSeeSettlements = can(role, "settlements.read");
+    const cacheKey = merchantCacheKey("overview", business.id, canSeeSettlements ? "settlements" : "basic");
+    const cached = await cacheGet<Record<string, unknown>>(cacheKey);
+    if (cached) return NextResponse.json(cached, { headers: { "Cache-Control": "private, max-age=15, stale-while-revalidate=30" } });
     const link = await getMarketplaceLink(business.id);
     const lastSyncedAt = iso(link?.settlementsSyncedAt ?? null);
     let settlementRows: Settlement[] = [];
@@ -96,10 +105,12 @@ export async function GET(request: NextRequest) {
         totals = await savedTotals(business.id);
       }
 
-      return NextResponse.json({
+      const payload = {
         business: mappedBusiness,
         overview: { ...parsed.overview, settlements: settlementRows, settlementSync, settlementTotals: totals },
-      }, { headers: { "Cache-Control": "no-store" } });
+      };
+      await cacheSet(cacheKey, payload, { ttlSeconds: 20 });
+      return NextResponse.json(payload, { headers: { "Cache-Control": "private, max-age=15, stale-while-revalidate=30" } });
     }
 
     const date = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
@@ -130,9 +141,11 @@ export async function GET(request: NextRequest) {
       pendingReplies: feedbackRow?.pending ?? 0,
     };
     settlementRows = localSettlements;
-    return NextResponse.json({
+    const payload = {
       business,
       overview: { counts, todaySales: completed.total, todayOrders: today.count, completedToday: completed.count, latestNewOrderId: latestNew?.id ?? null, settlements: settlementRows, settlementSync, settlementTotals: localTotals, feedback },
-    }, { headers: { "Cache-Control": "no-store" } });
+    };
+    await cacheSet(cacheKey, payload, { ttlSeconds: 20 });
+    return NextResponse.json(payload, { headers: { "Cache-Control": "private, max-age=15, stale-while-revalidate=30" } });
   } catch (error) { return fail(error, request); }
 }

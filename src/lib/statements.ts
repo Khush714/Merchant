@@ -1,13 +1,14 @@
 import "server-only";
 
 import { createHash } from "node:crypto";
-import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   payoutAllocations, settlementLines, settlementStatements, settlements,
 } from "@/db/schema";
 import { aggregateStatement } from "@/lib/fee-math";
 import { listSettlementLines } from "@/lib/settlement-lines";
+import { invalidateBusinessReadCachesBestEffort } from "@/lib/cache";
 import { ApiError } from "@/lib/server";
 import type { FinanceSummary, StatementDetail, StatementRecord } from "@/lib/types";
 
@@ -43,21 +44,30 @@ export async function statementDetail(businessId: string, id: string): Promise<S
     eq(settlementStatements.id, id), eq(settlementStatements.businessId, businessId),
   )).limit(1);
   if (!row) throw new ApiError("Statement not found.", 404);
+  const lineIds = Array.isArray(row.lineIds) ? row.lineIds.filter((value): value is string => typeof value === "string") : [];
+  const filters = [eq(settlementLines.businessId, businessId)];
+  if (lineIds.length > 0) {
+    filters.push(inArray(settlementLines.id, lineIds));
+  } else {
+    const { start, end } = range(row.periodFrom, row.periodTo);
+    const stamp = sql`coalesce(${settlementLines.sourceAt}, ${settlementLines.createdAt})`;
+    filters.push(gte(stamp, start));
+    filters.push(lt(stamp, end));
+  }
   const lines = await db.select({ line: settlementLines, orderNumber: settlements.orderNumber })
     .from(settlementLines).innerJoin(settlements, eq(settlementLines.settlementId, settlements.id))
-    .where(eq(settlementLines.businessId, businessId)).orderBy(settlements.createdAt);
-  const numberById = new Map(lines.map(({ line, orderNumber }) => [line.settlementId, String(orderNumber ?? "")]));
-  const snapshot = new Set(row.lineIds);
-  const selected = snapshot.size
-    ? lines.filter(({ line }) => snapshot.has(line.id))
-    : lines.filter(({ line }) => {
-      const stamp = (line.sourceAt ?? line.createdAt).toISOString().slice(0, 10);
-      return stamp >= row.periodFrom && stamp <= row.periodTo;
-    });
+    .where(and(...filters)).orderBy(settlements.createdAt);
+  const byId = new Map(lines.map((entry) => [entry.line.id, entry]));
+  const ordered = lineIds.length > 0
+    ? lineIds.flatMap((lineId) => {
+      const entry = byId.get(lineId);
+      return entry ? [entry] : [];
+    })
+    : lines;
   return {
     ...statementDto(row),
-    lines: selected.map(({ line }) => ({
-      id: line.id, settlementId: line.settlementId, orderNumber: numberById.get(line.settlementId) ?? "",
+    lines: ordered.map(({ line, orderNumber }) => ({
+      id: line.id, settlementId: line.settlementId, orderNumber: String(orderNumber ?? ""),
       grossPaise: line.grossPaise, commissionPaise: line.commissionPaise,
       gatewayFeePaise: line.gatewayFeePaise, taxPaise: line.taxPaise,
       refundPaise: line.refundPaise, adjustmentPaise: line.adjustmentPaise,
@@ -92,6 +102,7 @@ export async function generateStatement(businessId: string, input: {
     ...amounts, lineCount: rows.length, status: "closed", checksum,
     lineIds: rows.map(({ line }) => line.id), generatedBy: input.actorId,
   }).returning();
+  await invalidateBusinessReadCachesBestEffort(businessId);
   return statementDetail(businessId, created.id);
 }
 

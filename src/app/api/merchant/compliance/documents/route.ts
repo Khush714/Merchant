@@ -11,6 +11,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
   try {
+    await rateLimit(request, "compliance-documents-read", 120);
     const { business } = await requireBusiness("compliance.read");
     return NextResponse.json({ documents: await listComplianceDocuments(business.id) }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) { return complianceFail(error, request); }

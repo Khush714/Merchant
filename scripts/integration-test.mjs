@@ -64,7 +64,18 @@ async function account(email, type) {
   assert.equal(session.data.business.type, type);
   return { cookie: registered.cookie, business: submitted.data.business };
 }
-async function transition(cookie, id, expectedStatus, nextStatus, extra = {}) { return request("/api/merchant/orders", { method: "PATCH", cookie, body: { id, expectedStatus, nextStatus, ...extra } }); }
+const MARKET_STATUS = { new: "PLACED", accepted: "ACCEPTED", preparing: "PREPARING", ready: "READY" };
+async function act(cookie, id, expectedStatus, action, extra = {}) {
+  return request("/api/merchant/orders", { method: "PATCH", cookie, body: {
+    id, orderCode: id, expectedStatus: MARKET_STATUS[expectedStatus] ?? expectedStatus,
+    action, idempotencyKey: `integration_${randomUUID()}`,
+    ...extra,
+  } });
+}
+async function transition(cookie, id, expectedStatus, nextStatus, extra = {}) {
+  const action = nextStatus === "accepted" ? "ACCEPT" : nextStatus === "preparing" ? "START_PREPARING" : nextStatus === "ready" ? "MARK_READY" : nextStatus === "completed" ? "COMPLETE_PICKUP" : nextStatus === "rejected" ? "REJECT" : "CANCEL";
+  return act(cookie, id, expectedStatus, action, extra);
+}
 try {
   const health = await fetch(`${base}/api/health`);
   assert.equal(health.status, 200);
@@ -290,26 +301,41 @@ try {
   const delivery = await request("/api/marketplace", { method: "POST", body: { ...deliveryPayload, deliveryAddress: "Test delivery address" } }); assert.equal(delivery.status, 201);
   assert.equal((await transition(restaurant.cookie, delivery.data.order.id, "new", "accepted", { prepMinutes: 20 })).status, 200);
   assert.equal((await transition(restaurant.cookie, delivery.data.order.id, "accepted", "preparing")).status, 200);
-  // A local delivery order goes straight to out-for-delivery when marked ready, and attempts dispatch.
-  const handedOff = await transition(restaurant.cookie, delivery.data.order.id, "preparing", "ready");
-  assert.equal(handedOff.status, 200); assert.equal(handedOff.data.order.status, "out_for_delivery"); assert.ok(handedOff.data.dispatch);
-  assert.equal(scalar(`select count(*) from order_events where order_id='${delivery.data.order.id}' and reason='Automatic handoff when marked ready'`), "1");
-  assert.equal((await transition(restaurant.cookie, delivery.data.order.id, "ready", "completed")).status, 409);
-  // The automatic handoff racing a fulfilment change must never leave a pickup order with a rider.
+  // Marking ready changes only the kitchen status; delivery needs separate explicit facts.
+  const ready = await transition(restaurant.cookie, delivery.data.order.id, "preparing", "ready");
+  assert.equal(ready.status, 200); assert.equal(ready.data.order.status, "ready");
+  assert.equal(ready.data.order.delivery.state, "NOT_STARTED");
+  assert.equal(ready.data.order.fulfilmentChannel, "DIRECT");
+  assert.ok(Array.isArray(ready.data.order.delivery.events));
+  assert.ok(ready.data.order.delivery.events.every((event) => event.action && event.idempotencyKey && event.occurredAt));
+  assert.deepEqual(ready.data.order.allowedActions, ["RECORD_BOOKING", "CANCEL"]);
+  assert.equal((await act(restaurant.cookie, delivery.data.order.id, "ready", "CONFIRM_PICKUP")).status, 409);
+  assert.equal((await act(restaurant.cookie, delivery.data.order.id, "ready", "CONFIRM_DELIVERY")).status, 409);
+  const booked = await act(restaurant.cookie, delivery.data.order.id, "ready", "RECORD_BOOKING", { reference: "INTEGRATION-BOOKING-1" });
+  assert.equal(booked.status, 200); assert.equal(booked.data.order.status, "ready");
+  assert.equal(booked.data.order.delivery.state, "BOOKING_RECORDED");
+  assert.equal(booked.data.order.delivery.reference, "INTEGRATION-BOOKING-1");
+  const pickedUp = await act(restaurant.cookie, delivery.data.order.id, "ready", "CONFIRM_PICKUP");
+  assert.equal(pickedUp.status, 200); assert.equal(pickedUp.data.order.delivery.state, "PICKED_UP");
+  const deliveredOrder = await act(restaurant.cookie, delivery.data.order.id, "ready", "CONFIRM_DELIVERY");
+  assert.equal(deliveredOrder.status, 200); assert.equal(deliveredOrder.data.order.status, "completed");
+  assert.equal(deliveredOrder.data.order.delivery.state, "DELIVERED");
+  assert.equal(scalar(`select count(*) from order_events where order_id='${delivery.data.order.id}' and reason='Automatic handoff when marked ready'`), "0");
+  assert.equal(scalar(`select count(*) from delivery_events where order_id='${delivery.data.order.id}' and action in ('RECORD_BOOKING','CONFIRM_PICKUP','CONFIRM_DELIVERY')`), "3");
+  // A delivery action racing a fulfilment change must never turn a pickup order into a delivery fact.
   const raceKey = randomUUID();
   const raceOrder = await request("/api/marketplace", { method: "POST", body: { ...deliveryPayload, idempotencyKey: raceKey, deliveryAddress: "Race delivery address" } });
   assert.equal(raceOrder.status, 201);
   assert.equal((await transition(restaurant.cookie, raceOrder.data.order.id, "new", "accepted", { prepMinutes: 20 })).status, 200);
   assert.equal((await transition(restaurant.cookie, raceOrder.data.order.id, "accepted", "preparing")).status, 200);
-  const [handoffRace, switched] = await Promise.all([
+  const [readyRace, switched] = await Promise.all([
     transition(restaurant.cookie, raceOrder.data.order.id, "preparing", "ready"),
     request("/api/merchant/orders", { method: "PATCH", cookie: restaurant.cookie, body: { id: raceOrder.data.order.id, fulfilment: "pickup" } }),
   ]);
-  // If the fulfilment switch wins the row lock, the order is ready for pickup instead of dispatched.
-  assert.equal(handoffRace.status, 200);
+  assert.equal(readyRace.status, 200);
   assert.ok(switched.status === 200 || switched.status === 409);
   const racedTracking = await request(`/api/marketplace?orderId=${raceOrder.data.order.id}&token=${raceKey}`);
-  assert.ok(!(racedTracking.data.order.status === "out_for_delivery" && racedTracking.data.order.fulfilment === "pickup"));
+  assert.notEqual(racedTracking.data.order.status, "out_for_delivery");
   // Provider seam: signed webhooks update order state idempotently and reject stale/replayed events.
   const courierSecret = process.env.COURIER_WEBHOOK_SECRET ?? "", paymentSecret = process.env.PAYMENT_WEBHOOK_SECRET ?? "";
   const providerEventsEnabled = courierSecret.length >= 32 && paymentSecret.length >= 32;
@@ -319,8 +345,10 @@ try {
     for (const [from, to, extra] of [["new", "accepted", { prepMinutes: 10 }], ["accepted", "preparing", {}], ["preparing", "ready", {}]]) {
       const result = await transition(restaurant.cookie, providerOrder.data.order.id, from, to, extra);
       assert.equal(result.status, 200);
-      if (to === "ready") { assert.equal(result.data.order.status, "out_for_delivery"); assert.ok(result.data.dispatch); }
+      if (to === "ready") { assert.equal(result.data.order.status, "ready"); assert.ok(!result.data.dispatch); }
     }
+    const bookedProvider = await act(restaurant.cookie, providerOrder.data.order.id, "ready", "RECORD_BOOKING", { reference: "PROVIDER-BOOKING" });
+    assert.equal(bookedProvider.data.order.delivery.state, "BOOKING_RECORDED");
     const base = { eventId: `courier_${run}`, businessId: restaurant.business.id, orderId: providerOrder.data.order.id, occurredAt: new Date(Date.now() - 120000).toISOString() };
     const assigned = { ...base, type: "assigned", trackingId: "TRACK-PROVIDER" };
     assert.equal((await signedProviderEvent("/api/integration/courier", courierSecret, assigned, { signingSecret: "x".repeat(32) })).status, 401);
@@ -328,12 +356,16 @@ try {
     assert.equal((await signedProviderEvent("/api/integration/courier", courierSecret, { ...assigned, type: "paid" })).status, 400);
     assert.equal((await signedProviderEvent("/api/integration/courier", courierSecret, { ...assigned, orderId: randomUUID() })).status, 404);
     const first = await signedProviderEvent("/api/integration/courier", courierSecret, assigned);
-    assert.equal(first.status, 200); assert.equal(first.data.outcome, "applied"); assert.equal(first.data.courierStatus, "assigned");
+    assert.equal(first.status, 200); assert.equal(first.data.outcome, "ignored"); assert.equal(first.data.reason, "Event does not verify a delivery fact.");
     const replay = await signedProviderEvent("/api/integration/courier", courierSecret, assigned);
     assert.equal(replay.status, 200); assert.equal(replay.data.outcome, "duplicate");
     const stale = await signedProviderEvent("/api/integration/courier", courierSecret, { ...base, eventId: `courier_stale_${run}`, type: "picked_up", occurredAt: new Date(Date.now() - 180000).toISOString() });
     assert.equal(stale.status, 200); assert.equal(stale.data.outcome, "ignored");
-    const delivered = await signedProviderEvent("/api/integration/courier", courierSecret, { ...base, eventId: `courier_done_${run}`, type: "delivered", occurredAt: new Date(Date.now() - 60000).toISOString() });
+    const bareDelivery = await signedProviderEvent("/api/integration/courier", courierSecret, { ...base, eventId: `courier_bare_${run}`, type: "delivered", occurredAt: new Date(Date.now() - 100000).toISOString() });
+    assert.equal(bareDelivery.status, 200); assert.equal(bareDelivery.data.outcome, "ignored");
+    const pickup = await signedProviderEvent("/api/integration/courier", courierSecret, { ...base, eventId: `courier_pickup_${run}`, type: "picked_up", occurredAt: new Date(Date.now() - 90000).toISOString(), trackingId: "TRACK-PROVIDER" });
+    assert.equal(pickup.status, 200); assert.equal(pickup.data.outcome, "applied"); assert.equal(pickup.data.deliveryState, "PICKED_UP");
+    const delivered = await signedProviderEvent("/api/integration/courier", courierSecret, { ...base, eventId: `courier_done_${run}`, type: "delivered", occurredAt: new Date(Date.now() - 60000).toISOString(), trackingId: "TRACK-PROVIDER" });
     assert.equal(delivered.status, 200); assert.equal(delivered.data.outcome, "applied"); assert.equal(delivered.data.status, "completed");
     const paid = await signedProviderEvent("/api/integration/payment", paymentSecret, { eventId: `payment_${run}`, businessId: restaurant.business.id, orderCode: String(providerOrder.data.order.orderNumber), type: "paid", occurredAt: new Date(Date.now() - 30000).toISOString(), reference: `PAY-${run}` });
     assert.equal(paid.status, 200); assert.equal(paid.data.outcome, "applied"); assert.equal(paid.data.paymentStatus, "paid");
@@ -343,9 +375,10 @@ try {
     assert.equal(providerDto.status, "completed"); assert.equal(providerDto.courierStatus, "delivered"); assert.equal(providerDto.courierTrackingId, "TRACK-PROVIDER");
     assert.equal(providerDto.paymentStatus, "paid"); assert.equal(providerDto.paymentReference, `PAY-${run}`);
     assert.equal(scalar(`select count(*) from provider_events where order_id='${providerOrder.data.order.id}' and outcome='applied'`), "3");
-    assert.equal(scalar(`select count(*) from provider_events where order_id='${providerOrder.data.order.id}' and outcome='ignored'`), "2");
-    assert.equal(scalar(`select count(*) from order_events where order_id='${providerOrder.data.order.id}' and reason='Courier assigned via webhook'`), "1");
-    assert.equal(scalar(`select count(*) from order_events where order_id='${providerOrder.data.order.id}' and reason='Courier delivered via webhook'`), "1");
+    assert.equal(scalar(`select count(*) from provider_events where order_id='${providerOrder.data.order.id}' and outcome='ignored'`), "4");
+    assert.equal(scalar(`select count(*) from delivery_events where order_id='${providerOrder.data.order.id}' and action='PROVIDER_EVENT'`), "2");
+    assert.equal(scalar(`select count(*) from order_events where order_id='${providerOrder.data.order.id}' and reason='Verified provider event: picked up'`), "1");
+    assert.equal(scalar(`select count(*) from order_events where order_id='${providerOrder.data.order.id}' and reason='Verified provider event: delivered'`), "1");
     assert.equal(scalar(`select count(*) from order_events where order_id='${providerOrder.data.order.id}' and reason='Payment paid via webhook'`), "1");
     const payments = await request("/api/merchant/payments", { cookie: restaurant.cookie });
     assert.equal(payments.status, 200);
@@ -354,6 +387,40 @@ try {
     assert.ok(payments.data.counts.paid >= 1);
     assert.ok(Number(scalar(`select count(*) from audit_logs where event='provider_event.rejected' and outcome='denied' and detail->>'provider'='courier'`)) >= 2);
   } else console.warn("Skipping signed provider webhook assertions: set COURIER_WEBHOOK_SECRET and PAYMENT_WEBHOOK_SECRET (32+ chars each).");
+  // Legacy aliases and POS guards are enforced at the API boundary.
+  const aliasOrder = await request("/api/marketplace", { method: "POST", body: { ...payload, idempotencyKey: randomUUID(), customerName: "Alias customer" } });
+  assert.equal(aliasOrder.status, 201);
+  const legacyAlias = await request("/api/merchant/orders", { method: "PATCH", cookie: restaurant.cookie, body: {
+    id: aliasOrder.data.order.id, orderCode: aliasOrder.data.order.id,
+    expectedStatus: "new", nextStatus: "accepted", prepMinutes: 15,
+    idempotencyKey: `alias_${run}`,
+  } });
+  assert.equal(legacyAlias.status, 200, JSON.stringify(legacyAlias.data));
+  assert.equal(legacyAlias.data.order.status, "accepted");
+  assert.equal((await request("/api/merchant/orders", { method: "PATCH", cookie: restaurant.cookie, body: {
+    id: aliasOrder.data.order.id, expectedStatus: "accepted", nextStatus: "out_for_delivery",
+    idempotencyKey: `legacy_${run}`,
+  } })).status, 400);
+  assert.equal((await request("/api/merchant/orders", { method: "PATCH", cookie: restaurant.cookie, body: {
+    id: aliasOrder.data.order.id, expectedStatus: "accepted", action: "START_PREPARING",
+    fulfilmentChannel: "POS", idempotencyKey: `pos_${run}`,
+  } })).status, 409);
+
+  // Cancellation, its delivery event and its refund commit in one transaction.
+  sql(`insert into payment_attempts (business_id, order_id, provider_reference, amount_paise, status) values ('${restaurant.business.id}', '${aliasOrder.data.order.id}', 'CANCEL-PAY-${run}', 10000, 'paid')`);
+  const cancelBody = { expectedStatus: "accepted", nextStatus: "cancelled", reason: "Customer request", refundPaise: 5000, idempotencyKey: `cancel_${run}` };
+  const cancelled = await request(`/api/merchant/orders/${aliasOrder.data.order.id}/cancel`, { method: "POST", cookie: restaurant.cookie, body: cancelBody });
+  assert.equal(cancelled.status, 200, JSON.stringify(cancelled.data));
+  assert.equal(cancelled.data.refundRequested, true);
+  assert.equal(scalar(`select status from orders where id='${aliasOrder.data.order.id}'`), "cancelled");
+  assert.equal(scalar(`select count(*) from cancellations where order_id='${aliasOrder.data.order.id}'`), "1");
+  assert.equal(scalar(`select count(*) from refunds where order_id='${aliasOrder.data.order.id}'`), "1");
+  assert.equal(scalar(`select count(*) from delivery_events where order_id='${aliasOrder.data.order.id}' and action='CANCEL'`), "1");
+  const cancelledRetry = await request(`/api/merchant/orders/${aliasOrder.data.order.id}/cancel`, { method: "POST", cookie: restaurant.cookie, body: cancelBody });
+  assert.equal(cancelledRetry.status, 200, JSON.stringify(cancelledRetry.data));
+  assert.equal(cancelledRetry.data.refundRequested, false);
+  assert.equal(scalar(`select count(*) from refunds where order_id='${aliasOrder.data.order.id}'`), "1", "a retry must not create a second refund request");
+
   assert.equal((await transition(vendor.cookie, vOrder.data.order.id, "new", "rejected", { reason: "Sold out" })).status, 200);
   const second = await request("/api/marketplace", { method: "POST", body: { ...vPayload, idempotencyKey: randomUUID() } }); assert.equal(second.status, 201);
   assert.equal((await transition(vendor.cookie, second.data.order.id, "new", "accepted", { prepMinutes: 15 })).status, 200);
@@ -374,7 +441,7 @@ try {
   const updatedPublicMenu = await request(`/api/marketplace?businessId=${restaurant.business.id}`); assert.equal(updatedPublicMenu.data.items.find((item) => item.id === rItem.data.item.id).price, 30000);
   const settlementExternal = `settle_${run}`, settlementOrder = `order_${run}`;
   sql(`insert into settlements (business_id, external_id, marketplace_order_id, order_number, amount, gross_amount, commission_amount, refund_amount, adjustment_amount, currency, status, reference, paid_at, source_updated_at) values ('${restaurant.business.id}', '${settlementExternal}', '${settlementOrder}', 2847, 54999, 56700, 1701, 0, 0, 'INR', 'paid', 'PAYOUT_${run}', now(), now())`);
-  const earnings = await request("/api/merchant/overview", { cookie: restaurant.cookie }); assert.equal(earnings.data.overview.todaySales, providerEventsEnabled ? 100000 : 50000); assert.equal(earnings.data.overview.completedToday, providerEventsEnabled ? 2 : 1);
+  const earnings = await request("/api/merchant/overview", { cookie: restaurant.cookie }); assert.equal(earnings.data.overview.todaySales, providerEventsEnabled ? 150000 : 100000); assert.equal(earnings.data.overview.completedToday, providerEventsEnabled ? 3 : 2);
   assert.equal(earnings.data.overview.settlements.length, 1);
   assert.deepEqual({ ...earnings.data.overview.settlements[0], id: undefined, paidAt: undefined, sourceUpdatedAt: undefined, createdAt: undefined }, { id: undefined, externalId: settlementExternal, marketplaceOrderId: settlementOrder, orderNumber: 2847, netAmount: 54999, grossAmount: 56700, commissionAmount: 1701, refundAmount: 0, adjustmentAmount: 0, currency: "INR", status: "paid", reference: `PAYOUT_${run}`, paidAt: undefined, sourceUpdatedAt: undefined, createdAt: undefined });
   assert.equal(earnings.data.overview.settlementSync.linked, false);

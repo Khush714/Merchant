@@ -94,7 +94,11 @@ export function Compliance({ business, role, demo, onToast, onChanged }: {
     let active = true;
     api<{ orders: CompletedOrder[] }>("/api/merchant/orders?status=completed&limit=50")
       .then((data) => { if (active) setCompletedOrders(data.orders); })
-      .catch(() => { if (active) setCompletedOrders([]); });
+      .catch((cause: unknown) => {
+        if (!active) return;
+        setCompletedOrders([]);
+        setMessage(cause instanceof Error ? cause.message : "Could not load completed orders for invoices.");
+      });
     return () => { active = false; };
   }, [tab, demo, writable, overview?.compliance.paired]);
 

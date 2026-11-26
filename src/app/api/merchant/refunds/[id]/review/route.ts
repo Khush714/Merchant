@@ -2,9 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { getMarketplaceLink } from "@/lib/marketplace-bridge";
 import { reviewRefund } from "@/lib/refunds";
 import { ApiError, fail, rateLimit, readJson, recordAudit, requireBusiness, sameOrigin } from "@/lib/server";
+import { isUuid } from "@/lib/validation/primitives";
 
 export const dynamic = "force-dynamic";
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Owner-only approve/reject of a pending refund request. Still moves no money. */
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -13,7 +13,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     await rateLimit(request, "refund-review", 20);
     const { user, business } = await requireBusiness("payments.refund");
     const { id } = await params;
-    if (!uuid.test(id)) throw new ApiError("Invalid refund.", 400);
+    if (!isUuid(id)) throw new ApiError("Invalid refund.", 400);
     if (await getMarketplaceLink(business.id)) {
       throw new ApiError("Refunds for this outlet are issued by Savour Marketplace.", 409);
     }

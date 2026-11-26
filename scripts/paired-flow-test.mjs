@@ -69,24 +69,71 @@ const validOverview = { ok: true, restaurant, overview: { counts, todaySales: 0,
 
 let mode = "valid";
 let failBusinessWrite = false;
+let invalidBusinessAck = false;
 let endlessSettlements = false;
 let settlementRequests = 0;
+let staleOrderAction = false;
+let remoteFulfilmentChannel = "MERCHANT_APP";
+const orderActionBodies = [];
+const businessWriteBodies = [];
 function send(response, status, body) {
   response.writeHead(status, { "content-type": "application/json" });
   response.end(JSON.stringify(body));
 }
-function mockRequest(request, response) {
+async function mockRequest(request, response) {
   const url = new URL(request.url, mockBase);
   if (request.headers.authorization !== `Bearer ${token}`) return send(response, 404, { ok: false, error: "not found" });
 
+  if (url.pathname === "/api/integration/merchant/orders" && request.method === "GET") {
+    const order = (code, status, extra = {}) => ({
+      code, status, statusUpdatedAt: "2026-11-28T10:00:00.000Z", fulfilment: "delivery",
+      totalCents: 10_000, createdAt: "2026-11-28T09:00:00.000Z", items: [],
+      delivery: { state: "NOT_STARTED" }, ...extra,
+    });
+    return send(response, 200, { ok: true, hasMore: false, page: 1, orders: [
+      order("SV-LEGACY-42", "OUT_FOR_DELIVERY", {
+        delivery: { state: "DELIVERED", reference: "OLD-BOOKING" },
+        allowedActions: ["RECORD_BOOKING", "CONFIRM_PICKUP"],
+      }),
+      order("SV-POS-42", "READY", {
+        fulfilmentChannel: "POS", allowedActions: ["RECORD_BOOKING", "CONFIRM_DELIVERY"],
+      }),
+    ] });
+  }
   if (url.pathname === "/api/integration/merchant/overview") {
     if (mode === "unauthorized") return send(response, 401, { ok: false, error: "Token revoked" });
     if (mode === "malformed") return send(response, 200, { ok: true, restaurant: { ...restaurant, name: 123 }, overview: validOverview.overview });
     return send(response, 200, validOverview);
   }
   if (url.pathname === "/api/integration/merchant/business" && request.method === "PATCH") {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    businessWriteBodies.push(body);
     if (failBusinessWrite) return send(response, 500, { ok: false, error: "Marketplace is down" });
+    if (invalidBusinessAck) return send(response, 200, { ok: false, error: "Accepted but not applied" });
     return send(response, 200, { ok: true, restaurant });
+  }
+  if (url.pathname === "/api/integration/merchant/orders" && request.method === "PATCH") {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    orderActionBodies.push(body);
+    if (staleOrderAction) return send(response, 409, { ok: false, error: "This order changed on another device." });
+    const deliveryState = body.action === "RECORD_BOOKING" ? "BOOKING_RECORDED"
+      : body.action === "CONFIRM_PICKUP" ? "PICKED_UP"
+      : body.action === "CONFIRM_DELIVERY" ? "DELIVERED"
+      : body.action === "CANCEL" ? "CANCELLED" : "NOT_STARTED";
+    return send(response, 200, { ok: true, order: {
+      code: body.orderCode, status: body.expectedStatus, statusUpdatedAt: "2026-11-28T10:00:00.000Z",
+      fulfilment: "delivery", fulfilmentChannel: remoteFulfilmentChannel,
+      allowedActions: ["CONFIRM_PICKUP", "CANCEL"],
+      delivery: {
+        state: deliveryState, reference: body.reference ?? null,
+        recordedAt: body.reference ? "2026-11-28T10:00:00.000Z" : null,
+        pickupConfirmedAt: null, deliveredAt: null, events: [],
+      },
+    } });
   }
   if (url.pathname === "/api/integration/merchant/settlements") {
     settlementRequests++;
@@ -115,6 +162,7 @@ function mockRequest(request, response) {
 
 let server, mock, certDir;
 let userId, businessId;
+let localBusinessId = "00000000-0000-0000-0000-000000000000";
 try {
   const secret = process.env.MERCHANT_APP_TOKEN_ENCRYPTION_KEY || "ci-only-integration-encryption-key-0123456789";
   if (secret.trim().length < 32) throw new Error("Token encryption key is too short.");
@@ -163,6 +211,66 @@ try {
   assert.equal(valid.data.business.name, restaurant.name);
   assert.equal(valid.data.business.approvalStatus, "approved");
 
+  // Paired actions forward the full contract, keep a stable key on retry and surface 409 conflicts.
+  const actionBody = {
+    orderCode: "SV-PAIRED-42", expectedStatus: "READY", action: "RECORD_BOOKING",
+    idempotencyKey: "paired_idem_123456", reference: "BOOK-42",
+  };
+  const action = await api("/api/merchant/orders", { cookie, method: "PATCH", body: actionBody });
+  assert.equal(action.status, 200, JSON.stringify(action.data));
+  assert.equal(action.data.order.id, "SV-PAIRED-42");
+  assert.equal(action.data.order.delivery.state, "BOOKING_RECORDED");
+  assert.deepEqual(orderActionBodies.at(-1), actionBody);
+  const retry = await api("/api/merchant/orders", { cookie, method: "PATCH", body: actionBody });
+  assert.equal(retry.status, 200);
+  assert.equal(orderActionBodies.at(-1).idempotencyKey, actionBody.idempotencyKey);
+  staleOrderAction = true;
+  const conflict = await api("/api/merchant/orders", { cookie, method: "PATCH", body: actionBody });
+  assert.equal(conflict.status, 409, JSON.stringify(conflict.data));
+  staleOrderAction = false;
+  assert.equal(action.data.order.fulfilmentChannel, "MERCHANT_APP");
+  assert.deepEqual(action.data.order.allowedActions, ["CONFIRM_PICKUP", "CANCEL"]);
+
+  // Paired DTOs keep legacy movement unverified and ignore POS action lists.
+  const pairedOrders = await api("/api/merchant/orders?status=all", { cookie });
+  assert.equal(pairedOrders.status, 200, JSON.stringify(pairedOrders.data));
+  const legacyOrder = pairedOrders.data.orders.find((order) => order.id === "SV-LEGACY-42");
+  assert.equal(legacyOrder.status, "out_for_delivery");
+  assert.equal(legacyOrder.delivery.state, "UNVERIFIED");
+  assert.deepEqual(legacyOrder.allowedActions, []);
+  const posOrder = pairedOrders.data.orders.find((order) => order.id === "SV-POS-42");
+  assert.equal(posOrder.fulfilmentChannel, "POS");
+  assert.deepEqual(posOrder.allowedActions, []);
+
+  // Legacy nextStatus aliases map to explicit actions; OUT_FOR_DELIVERY is read-only.
+  const alias = await api("/api/merchant/orders", { cookie, method: "PATCH", body: {
+    orderCode: "SV-PAIRED-42", expectedStatus: "preparing", nextStatus: "READY",
+    idempotencyKey: "paired_alias_123456",
+  } });
+  assert.equal(alias.status, 200, JSON.stringify(alias.data));
+  assert.equal(orderActionBodies.at(-1).action, "MARK_READY");
+  assert.equal((await api("/api/merchant/orders", { cookie, method: "PATCH", body: {
+    orderCode: "SV-PAIRED-42", expectedStatus: "READY", nextStatus: "OUT_FOR_DELIVERY",
+    idempotencyKey: "paired_legacy_123456",
+  } })).status, 400);
+
+  // A POS channel is rejected server-side even if a client tries to forward an action.
+  const upstreamWrites = orderActionBodies.length;
+  const blockedPos = await api("/api/merchant/orders", { cookie, method: "PATCH", body: {
+    ...actionBody, fulfilmentChannel: "POS",
+  } });
+  assert.equal(blockedPos.status, 409, JSON.stringify(blockedPos.data));
+  assert.equal(orderActionBodies.length, upstreamWrites);
+
+  // Paired cancellation accepts an alphanumeric order code, not a UUID.
+  const cancelled = await api("/api/merchant/orders/SV-PAIRED-42/cancel", {
+    cookie, method: "POST",
+    body: { expectedStatus: "PLACED", nextStatus: "cancelled", reason: "Customer request", idempotencyKey: "paired_cancel_123456" },
+  });
+  assert.equal(cancelled.status, 200, JSON.stringify(cancelled.data));
+  assert.equal(orderActionBodies.at(-1).orderCode, "SV-PAIRED-42");
+  assert.equal(orderActionBodies.at(-1).action, "CANCEL");
+
   // A malformed upstream shape is a 502 with a machine-readable code, never empty local data.
   mode = "malformed";
   const malformed = await api("/api/merchant/overview", { cookie });
@@ -192,6 +300,107 @@ try {
   assert.equal(savedWrite.status, 200, JSON.stringify(savedWrite.data));
   assert.equal(scalar(`select is_open from businesses where id='${businessId}'`), "f");
 
+  // Approved hours are published upstream before the local copy, so the external
+  // Marketplace can render the listing offline outside those hours.
+  const weeklyHours = [0, 1, 2, 3, 4, 5, 6].map((day) => ({ day, enabled: true, opensAt: "09:00", closesAt: "22:00" }));
+  const hoursWrite = await api("/api/merchant/business", { cookie, method: "PATCH", body: { action: "weekly-hours", weeklyHours } });
+  assert.equal(hoursWrite.status, 200, JSON.stringify(hoursWrite.data));
+  assert.deepEqual(businessWriteBodies.at(-1).weeklyHours, weeklyHours);
+
+  // Put the base switch back online so the next closure is purely a timed pause.
+  sql(`update businesses set approval_status='approved' where id='${businessId}'`);
+  const reopened = await api("/api/merchant/business", { cookie, method: "PATCH", body: { action: "availability", isOpen: true } });
+  assert.equal(reopened.status, 200, JSON.stringify(reopened.data));
+
+  // Quick pause keeps the base switch untouched, turns the upstream listing
+  // inactive so Marketplace stops creating orders, and publishes an auto-expiring
+  // closure stamp. A failed proxy must not change the local outlet.
+  const beforePause = scalar(`select is_open from businesses where id='${businessId}'`);
+  failBusinessWrite = true;
+  const failedPause = await api("/api/merchant/orders/pause", { cookie, method: "POST", body: { action: "pause", reason: "Low staff", minutes: 30 } });
+  assert.equal(failedPause.status, 502, JSON.stringify(failedPause.data));
+  assert.equal(scalar(`select closure_until from businesses where id='${businessId}'`), "");
+  failBusinessWrite = false;
+
+  const pause = await api("/api/merchant/orders/pause", { cookie, method: "POST", body: { action: "pause", reason: "Low staff", minutes: 30 } });
+  assert.equal(pause.status, 200, JSON.stringify(pause.data));
+  const pauseBody = businessWriteBodies.at(-1);
+  assert.equal(pauseBody.isActive, false, "a paired pause must hard-stop the canonical listing");
+  assert.equal(pauseBody.closureReason, "Low staff");
+  assert.ok(pauseBody.closureUntil && !Number.isNaN(new Date(pauseBody.closureUntil).getTime()), "pause must publish a valid reopening stamp");
+  assert.deepEqual(pauseBody.scheduledLeaves, pause.data.business.scheduledLeaves ?? []);
+  assert.equal(scalar(`select is_open from businesses where id='${businessId}'`), beforePause, "pausing must not flip the base switch");
+  assert.notEqual(scalar(`select closure_until from businesses where id='${businessId}'`), "");
+
+  // The base switch cannot reopen the listing while the pause hard stop is live.
+  const writesBeforeAvailability = businessWriteBodies.length;
+  const blockedAvailability = await api("/api/merchant/business", { cookie, method: "PATCH", body: { action: "availability", isOpen: true } });
+  assert.equal(blockedAvailability.status, 409, JSON.stringify(blockedAvailability.data));
+  assert.match(blockedAvailability.data.error, /Resume the pause first|Resume the pause before reopening/);
+  assert.equal(businessWriteBodies.length, writesBeforeAvailability, "a blocked reopen must not publish isActive upstream");
+  assert.equal(scalar(`select is_open from businesses where id='${businessId}'`), beforePause);
+
+  // The remote mock does not publish closure fields; a refresh must not wipe the
+  // local pause or let the remote isActive value overwrite the base switch.
+  const pausedOverview = await api("/api/merchant/overview", { cookie });
+  assert.equal(pausedOverview.status, 200, JSON.stringify(pausedOverview.data));
+  assert.equal(pausedOverview.data.business.isOpen, beforePause === "t");
+  assert.ok(pausedOverview.data.business.closureUntil, "a refresh must preserve the local pause overlay");
+  assert.equal(pausedOverview.data.business.closureReason, "Low staff");
+
+  // The bundled storefront keeps the listing discoverable but shows it offline.
+  // A paired checkout is refused by the canonical-order guard; the local offline
+  // checkout guard is exercised separately below on an unlinked outlet.
+  const pausedListing = await api(`/api/marketplace?businessId=${businessId}`, { cookie });
+  assert.equal(pausedListing.status, 200, JSON.stringify(pausedListing.data));
+  assert.equal(pausedListing.data.business.accepting, false);
+  assert.equal(pausedListing.data.business.status, "offline");
+  assert.match(pausedListing.data.business.notice, /Not accepting new orders/);
+  assert.ok(pausedListing.data.business.reopensAt);
+  const pausedCheckout = await api("/api/marketplace", { cookie, method: "POST", body: {
+    businessId, idempotencyKey: `paused-${run}`, customerName: "Blocked customer",
+    fulfilment: "pickup", items: [{ id: randomUUID(), quantity: 1 }],
+  } });
+  assert.equal(pausedCheckout.status, 409, JSON.stringify(pausedCheckout.data));
+  assert.match(pausedCheckout.data.error, /Place customer orders through the Marketplace/);
+
+  const resume = await api("/api/merchant/orders/pause", { cookie, method: "POST", body: { action: "resume" } });
+  assert.equal(resume.status, 200, JSON.stringify(resume.data));
+  const resumeBody = businessWriteBodies.at(-1);
+  assert.equal(resumeBody.isActive, true);
+  assert.equal(resumeBody.closureUntil, null);
+  assert.equal(scalar(`select is_open from businesses where id='${businessId}'`), "t");
+  assert.equal(scalar(`select closure_until from businesses where id='${businessId}'`), "");
+
+  // The settings closure form sends minutes only; the server resolves the end
+  // time from its own clock instead of trusting a client-generated timestamp.
+  const settingsClose = await api("/api/merchant/business", { cookie, method: "PATCH", body: { action: "closure", closed: true, reason: "Private event", minutes: 45 } });
+  assert.equal(settingsClose.status, 200, JSON.stringify(settingsClose.data));
+  const settingsBody = businessWriteBodies.at(-1);
+  assert.equal(settingsBody.isActive, false);
+  assert.equal(settingsBody.closureReason, "Private event");
+  assert.equal(settingsBody.until, undefined, "the client must not send a reopening timestamp");
+  const reopenAfterMs = new Date(settingsBody.closureUntil).getTime() - Date.now();
+  assert.ok(reopenAfterMs > 43 * 60_000 && reopenAfterMs <= 45 * 60_000, `server-resolved duration looked wrong: ${reopenAfterMs}ms`);
+  const settingsResume = await api("/api/merchant/orders/pause", { cookie, method: "POST", body: { action: "resume" } });
+  assert.equal(settingsResume.status, 200, JSON.stringify(settingsResume.data));
+  assert.equal(scalar(`select closure_until from businesses where id='${businessId}'`), "");
+
+  // Auto-expiry has no cron: the first read after the pause lapses pushes the
+  // matching resume upstream and clears the local overlay. A 200 with ok:false
+  // is not an acknowledgement and must leave the overlay for a later retry.
+  sql(`update businesses set closure_reason='Festival', closure_until=now() - interval '1 minute' where id='${businessId}'`);
+  invalidBusinessAck = true;
+  const invalidAckOverview = await api("/api/merchant/overview", { cookie });
+  assert.equal(invalidAckOverview.status, 200, JSON.stringify(invalidAckOverview.data));
+  assert.notEqual(scalar(`select closure_until from businesses where id='${businessId}'`), "", "an ok:false ack must not clear the local pause");
+  invalidBusinessAck = false;
+  const expiredOverview = await api("/api/merchant/overview", { cookie });
+  assert.equal(expiredOverview.status, 200, JSON.stringify(expiredOverview.data));
+  assert.equal(businessWriteBodies.at(-1).isActive, true);
+  assert.equal(businessWriteBodies.at(-1).closureUntil, null);
+  assert.equal(scalar(`select closure_until from businesses where id='${businessId}'`), "");
+
   // An endless feed is capped at ten pages and reported as truncated, not silently dropped.
   endlessSettlements = true;
   settlementRequests = 0;
@@ -201,11 +410,35 @@ try {
   assert.equal(settlementRequests, 10, "the page cap must bound upstream reads");
   assert.match(capped.data.message, /newest 2,000 payouts/);
 
-  console.log("PASS: paired proxy validation, 401 invalidation, atomic writes and settlement cap");
+  // An unpaired outlet proves the offline 409 comes from the bundled pause
+  // guard itself, not from the canonical Marketplace routing guard above.
+  const localDraft = await api("/api/merchant/business", { cookie, method: "POST", body: { type: "restaurant", createNew: true } });
+  assert.equal(localDraft.status, 201, JSON.stringify(localDraft.data));
+  localBusinessId = localDraft.data.business.id;
+  assert.equal(scalar(`select count(*) from business_marketplace_links where business_id='${localBusinessId}'`), "0");
+  sql(`update businesses set approval_status='approved', is_open=true, pickup_enabled=true, hours_enabled=false where id='${localBusinessId}'`);
+  const localItemId = randomUUID();
+  sql(`insert into menu_items (id, business_id, name, price, category) values ('${localItemId}', '${localBusinessId}', 'Paused Local Item', 10000, 'Mains')`);
+  const localPause = await api("/api/merchant/orders/pause", { cookie, method: "POST", body: { action: "pause", reason: "Low staff", minutes: 30 } });
+  assert.equal(localPause.status, 200, JSON.stringify(localPause.data));
+  const localListing = await api(`/api/marketplace?businessId=${localBusinessId}`, { cookie });
+  assert.equal(localListing.status, 200, JSON.stringify(localListing.data));
+  assert.equal(localListing.data.business.accepting, false);
+  assert.equal(localListing.data.business.status, "offline");
+  assert.ok(localListing.data.business.reopensAt);
+  const localCheckout = await api("/api/marketplace", { cookie, method: "POST", body: {
+    businessId: localBusinessId, idempotencyKey: `local-paused-${run}`, customerName: "Blocked local customer",
+    fulfilment: "pickup", items: [{ id: localItemId, quantity: 1 }],
+  } });
+  assert.equal(localCheckout.status, 409, JSON.stringify(localCheckout.data));
+  assert.match(localCheckout.data.error, /Not accepting new orders/);
+  assert.doesNotMatch(localCheckout.data.error, /Place customer orders through the Marketplace/);
+
+  console.log("PASS: paired proxy validation, 401 invalidation, atomic writes, pause guards and settlement cap");
 } finally {
   try {
     if (userId && businessId) {
-      sql(`begin; delete from audit_logs where business_id='${businessId}' or actor_email_hash='${hash(email)}'; delete from business_marketplace_links where business_id='${businessId}'; delete from settlements where business_id='${businessId}'; delete from sessions where user_id='${userId}'; delete from businesses where id='${businessId}'; delete from users where id='${userId}'; commit;`);
+      sql(`begin; delete from audit_logs where business_id='${businessId}' or business_id='${localBusinessId}' or actor_email_hash='${hash(email)}'; delete from business_marketplace_links where business_id='${businessId}'; delete from settlements where business_id='${businessId}'; delete from menu_items where business_id='${localBusinessId}'; delete from sessions where user_id='${userId}'; delete from businesses where id='${businessId}' or id='${localBusinessId}'; delete from users where id='${userId}'; commit;`);
     }
   } catch (error) { console.error("Could not clean up paired flow test records:", error.message); process.exitCode = 1; }
   if (server) server.kill();

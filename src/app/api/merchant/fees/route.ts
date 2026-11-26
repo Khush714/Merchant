@@ -7,6 +7,7 @@ export const dynamic = "force-dynamic";
 /** Effective fee schedule for the active outlet (outlet version, else global, else zero-fee default). */
 export async function GET(request: NextRequest) {
   try {
+    await rateLimit(request, "fee-schedule-read", 120);
     const { business } = await requireBusiness("settlements.read");
     return NextResponse.json({ schedule: await currentFeeSchedule(business.id) }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) { return fail(error, request); }

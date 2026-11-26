@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, desc, eq, inArray, isNull, lt, or } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   businessCompliance, businesses, complianceAgreementAcceptances, complianceAgreements,
@@ -18,10 +18,24 @@ import type {
   ComplianceAgreementView, ComplianceDocumentDto, ComplianceDocumentKind, ComplianceInput,
   ComplianceOverview, CompliancePayoutView, ComplianceSummary, RemotePayout, TaxInvoiceDto,
 } from "@/lib/types";
+import { isUuid } from "./validation/primitives.ts";
 
 const PAYOUT_PATH = "/api/integration/merchant/compliance/payout";
 const INVOICES_PATH = "/api/integration/merchant/compliance/invoices";
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+type AgreementRow = typeof complianceAgreements.$inferSelect;
+let agreementCache: { version: string; row: AgreementRow | null; expiresAt: number } | null = null;
+const AGREEMENT_CACHE_TTL_MS = 5 * 60_000;
+
+async function getCurrentAgreementRow(): Promise<AgreementRow | null> {
+  const now = Date.now();
+  if (agreementCache && agreementCache.version === COMPLIANCE_AGREEMENT_VERSION && agreementCache.expiresAt > now) {
+    return agreementCache.row;
+  }
+  const [agreement] = await db.select().from(complianceAgreements).where(eq(complianceAgreements.version, COMPLIANCE_AGREEMENT_VERSION)).limit(1);
+  agreementCache = { version: COMPLIANCE_AGREEMENT_VERSION, row: agreement ?? null, expiresAt: now + AGREEMENT_CACHE_TTL_MS };
+  return agreement ?? null;
+}
 
 type ComplianceRow = typeof businessCompliance.$inferSelect;
 type DocumentRow = typeof complianceDocuments.$inferSelect;
@@ -82,7 +96,7 @@ export function invoiceDto(row: InvoiceRow): TaxInvoiceDto {
 }
 
 async function currentAgreementView(businessId: string): Promise<ComplianceAgreementView> {
-  const [agreement] = await db.select().from(complianceAgreements).where(eq(complianceAgreements.version, COMPLIANCE_AGREEMENT_VERSION)).limit(1);
+  const agreement = await getCurrentAgreementRow();
   const acceptance = agreement
     ? (await db.select().from(complianceAgreementAcceptances).where(and(eq(complianceAgreementAcceptances.businessId, businessId), eq(complianceAgreementAcceptances.agreementId, agreement.id))).limit(1))[0]
     : undefined;
@@ -191,7 +205,7 @@ export async function listComplianceDocuments(businessId: string) {
 }
 
 export async function findComplianceDocument(businessId: string, id: string) {
-  if (!UUID.test(id)) return undefined;
+  if (!isUuid(id)) return undefined;
   const [row] = await db.select().from(complianceDocuments).where(and(eq(complianceDocuments.id, id), eq(complianceDocuments.businessId, businessId))).limit(1);
   return row;
 }
@@ -225,7 +239,7 @@ export async function insertComplianceDocument(input: {
 }
 
 export async function deleteComplianceDocument(businessId: string, id: string) {
-  if (!UUID.test(id)) throw new ApiError("Invalid document id.", 400);
+  if (!isUuid(id)) throw new ApiError("Invalid document id.", 400);
   const deleted = await db.delete(complianceDocuments)
     .where(and(eq(complianceDocuments.id, id), eq(complianceDocuments.businessId, businessId)))
     .returning({ storageKey: complianceDocuments.storageKey, kind: complianceDocuments.kind });
@@ -255,6 +269,7 @@ export async function acceptCurrentAgreement(businessId: string, userId: string,
     effectiveAt: new Date(COMPLIANCE_AGREEMENT_EFFECTIVE_AT),
     publishedAt: new Date(),
   }).onConflictDoNothing({ target: complianceAgreements.version });
+  agreementCache = null;
   const [agreement] = await db.select().from(complianceAgreements).where(eq(complianceAgreements.version, COMPLIANCE_AGREEMENT_VERSION)).limit(1);
   if (!agreement) throw new ApiError("The agreement could not be loaded.", 503);
   await db.insert(complianceAgreementAcceptances).values({
@@ -368,43 +383,13 @@ export async function syncMarketplaceInvoices(businessId: string, input: { from?
   if (payload === null) return { available: false, received: 0, applied: 0, skipped: 0, message: "Marketplace does not expose invoices on this deployment." };
   const remote = parseOrThrow(payload, parseRemoteInvoiceFeed, "invoice feed");
   const unique = new Map(remote.map((row) => [row.invoiceNumber, row]));
-  const numbers = [...unique.keys()];
-  const existing = numbers.length
-    ? await db.select().from(taxInvoices).where(and(eq(taxInvoices.businessId, businessId), inArray(taxInvoices.invoiceNumber, numbers)))
-    : [];
-  const byNumber = new Map(existing.map((row) => [row.invoiceNumber, row]));
+  const rows = [...unique.values()];
   let applied = 0;
-  let skipped = 0;
-  for (const row of unique.values()) {
-    const current = byNumber.get(row.invoiceNumber);
-    const sourceUpdatedAt = new Date(row.updatedAt);
-    if (current) {
-      const currentVersion = current.sourceUpdatedAt?.getTime() ?? current.issuedAt.getTime();
-      if (currentVersion >= sourceUpdatedAt.getTime()) { skipped++; continue; }
-      const updated = await db.update(taxInvoices).set({
-        source: "marketplace",
-        externalId: row.externalId,
-        orderId: row.orderId,
-        recipientName: row.recipientName,
-        recipientGstin: row.recipientGstin,
-        taxableAmount: row.taxableAmount,
-        cgstAmount: row.cgstAmount,
-        sgstAmount: row.sgstAmount,
-        igstAmount: row.igstAmount,
-        totalAmount: row.totalAmount,
-        currency: row.currency,
-        status: row.status,
-        issuedAt: new Date(row.issuedAt),
-        sourceUpdatedAt,
-        updatedAt: new Date(),
-      }).where(and(eq(taxInvoices.id, current.id), or(isNull(taxInvoices.sourceUpdatedAt), lt(taxInvoices.sourceUpdatedAt, sourceUpdatedAt)))).returning({ id: taxInvoices.id });
-      if (updated.length) applied++; else skipped++;
-      continue;
-    }
-    await db.insert(taxInvoices).values({
+  for (let i = 0; i < rows.length; i += 200) {
+    const chunk = rows.slice(i, i + 200).map((row) => ({
       businessId,
       invoiceNumber: row.invoiceNumber,
-      source: "marketplace",
+      source: "marketplace" as const,
       externalId: row.externalId,
       orderId: row.orderId,
       recipientName: row.recipientName,
@@ -417,17 +402,39 @@ export async function syncMarketplaceInvoices(businessId: string, input: { from?
       currency: row.currency,
       status: row.status,
       issuedAt: new Date(row.issuedAt),
-      sourceUpdatedAt,
-    }).onConflictDoNothing({ target: [taxInvoices.businessId, taxInvoices.invoiceNumber] });
-    applied++;
+      sourceUpdatedAt: new Date(row.updatedAt),
+      updatedAt: new Date(),
+    }));
+    const result = await db.insert(taxInvoices).values(chunk).onConflictDoUpdate({
+      target: [taxInvoices.businessId, taxInvoices.invoiceNumber],
+      set: {
+        source: sql`excluded.source`,
+        externalId: sql`excluded.external_id`,
+        orderId: sql`excluded.order_id`,
+        recipientName: sql`excluded.recipient_name`,
+        recipientGstin: sql`excluded.recipient_gstin`,
+        taxableAmount: sql`excluded.taxable_amount`,
+        cgstAmount: sql`excluded.cgst_amount`,
+        sgstAmount: sql`excluded.sgst_amount`,
+        igstAmount: sql`excluded.igst_amount`,
+        totalAmount: sql`excluded.total_amount`,
+        currency: sql`excluded.currency`,
+        status: sql`excluded.status`,
+        issuedAt: sql`excluded.issued_at`,
+        sourceUpdatedAt: sql`excluded.source_updated_at`,
+        updatedAt: sql`excluded.updated_at`,
+      },
+      where: sql`${taxInvoices.sourceUpdatedAt} is null or ${taxInvoices.sourceUpdatedAt} < excluded.source_updated_at`,
+    }).returning({ id: taxInvoices.id });
+    applied += result.length;
   }
-  return { available: true, received: remote.length, applied, skipped };
+  return { available: true, received: remote.length, applied, skipped: rows.length - applied };
 }
 
 export async function createProFormaInvoice(businessId: string, orderIdValue: unknown) {
   const link = await getMarketplaceLink(businessId);
   if (link) throw new ApiError("Paired outlets mirror Marketplace invoices; pro forma documents are only for unpaired outlets.", 409);
-  if (typeof orderIdValue !== "string" || !UUID.test(orderIdValue)) throw new ApiError("Choose a valid completed order.", 400);
+  if (typeof orderIdValue !== "string" || !isUuid(orderIdValue)) throw new ApiError("Choose a valid completed order.", 400);
   const [existing] = await db.select().from(taxInvoices).where(and(eq(taxInvoices.businessId, businessId), eq(taxInvoices.externalId, orderIdValue), eq(taxInvoices.source, "proforma"))).limit(1);
   if (existing) return invoiceDto(existing);
 
@@ -461,7 +468,7 @@ export async function createProFormaInvoice(businessId: string, orderIdValue: un
 }
 
 export async function findInvoice(businessId: string, id: string) {
-  if (!UUID.test(id)) return undefined;
+  if (!isUuid(id)) return undefined;
   const [row] = await db.select().from(taxInvoices).where(and(eq(taxInvoices.id, id), eq(taxInvoices.businessId, businessId))).limit(1);
   return row;
 }

@@ -4,17 +4,18 @@ import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { orderEvents, orders, paymentAttempts, providerEvents } from "@/db/schema";
+import { recordOrderNotification } from "@/lib/customer-notifications";
 import { ApiError } from "@/lib/server";
 import {
   confirmCheckout as providerConfirm, createCheckout as providerCreate,
   type CapturedPayment, type CheckoutSession,
 } from "@/lib/payment-provider";
+import { isUuid } from "./validation/primitives.ts";
 
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Start a local/unpaired checkout. Paired outlets are refused before reaching this service. */
 export async function startCheckout(businessId: string, input: { orderId: unknown }): Promise<CheckoutSession & { attemptId: string }> {
-  if (typeof input.orderId !== "string" || !uuid.test(input.orderId)) throw new ApiError("Order not found.", 404);
+  if (typeof input.orderId !== "string" || !isUuid(input.orderId)) throw new ApiError("Order not found.", 404);
   const [order] = await db.select().from(orders).where(and(eq(orders.id, input.orderId), eq(orders.businessId, businessId))).limit(1);
   if (!order) throw new ApiError("Order not found.", 404);
   if (["completed", "rejected", "cancelled"].includes(order.status)) throw new ApiError("This order is closed and cannot take a payment.", 409);
@@ -52,7 +53,7 @@ export async function finishCheckout(businessId: string, actorId: string, input:
   signature: unknown;
   devReference: unknown;
 }) {
-  if (typeof input.attemptId !== "string" || !uuid.test(input.attemptId)) throw new ApiError("Payment attempt not found.", 404);
+  if (typeof input.attemptId !== "string" || !isUuid(input.attemptId)) throw new ApiError("Payment attempt not found.", 404);
   const [attempt] = await db.select().from(paymentAttempts).where(and(
     eq(paymentAttempts.id, input.attemptId), eq(paymentAttempts.businessId, businessId),
   )).limit(1).for("update");
@@ -101,5 +102,8 @@ export async function finishCheckout(businessId: string, actorId: string, input:
     }).onConflictDoNothing();
     return { alreadyConfirmed: false as const, attemptId: current.id, mode: captured.mode, notice: captured.notice };
   });
+  if (!result.alreadyConfirmed) {
+    await recordOrderNotification({ orderId: attempt.orderId, kind: "payment", detail: "paid" });
+  }
   return result;
 }

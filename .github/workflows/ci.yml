@@ -42,6 +42,16 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
 
+      - name: Reject tracked environment secret files
+        run: |
+          set -euo pipefail
+          tracked=$(git ls-files | grep -Ei '(^|/)\.env(\..*)?$' | grep -Eiv '(^|/)\.env\.example$' || true)
+          if [ -n "$tracked" ]; then
+            echo "Tracked environment secret files are not allowed:"
+            echo "$tracked"
+            exit 1
+          fi
+
       - name: Set up Node
         uses: actions/setup-node@v4
         with:

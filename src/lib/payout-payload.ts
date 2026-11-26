@@ -1,5 +1,7 @@
 /** Pure parser for an optional Marketplace payout feed. A missing feed is never invented locally. */
 
+import { CONTROL_CHARS, isSafeIntegerInRange, isoTimestamp } from "./validation/primitives.ts";
+
 export class PayoutPayloadError extends Error {}
 
 export type ParsedPayout = {
@@ -17,19 +19,20 @@ function object(value: unknown, label: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 function text(value: unknown, label: string, max: number, required = false): string {
-  if (typeof value !== "string" || value.length > max || /[\u0000-\u001f\u007f]/.test(value)) throw new PayoutPayloadError(`${label} is invalid.`);
+  if (typeof value !== "string" || value.length > max || CONTROL_CHARS.test(value)) throw new PayoutPayloadError(`${label} is invalid.`);
   const clean = value.trim();
   if (required && !clean) throw new PayoutPayloadError(`${label} is required.`);
   return clean;
 }
 function money(value: unknown, label: string): number {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > 2_147_483_647) throw new PayoutPayloadError(`${label} is invalid.`);
+  if (!isSafeIntegerInRange(value, 0, 2_147_483_647)) throw new PayoutPayloadError(`${label} is invalid.`);
   return value;
 }
 function iso(value: unknown, label: string): string | null {
   if (value === undefined || value === null || value === "") return null;
-  if (typeof value !== "string" || Number.isNaN(new Date(value).getTime())) throw new PayoutPayloadError(`${label} is invalid.`);
-  return new Date(value).toISOString();
+  const parsed = isoTimestamp(value);
+  if (!parsed) throw new PayoutPayloadError(`${label} is invalid.`);
+  return parsed;
 }
 
 export function parsePayoutFeed(payload: unknown): { available: boolean; payouts: ParsedPayout[]; message: string } {

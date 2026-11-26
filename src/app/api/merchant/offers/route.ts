@@ -12,11 +12,12 @@ import {
   parseRemoteOk,
 } from "@/lib/marketplace-bridge";
 import { offerDto, parseOfferInput } from "@/lib/offers";
-import { ApiError, BODY_LIMITS, fail, readJson, requireBusiness, sameOrigin, textValue } from "@/lib/server";
+import { invalidateBusinessReadCachesBestEffort } from "@/lib/cache";
+import { ApiError, BODY_LIMITS, fail, rateLimit, readJson, requireBusiness, sameOrigin, textValue } from "@/lib/server";
 import type { OfferInput } from "@/lib/types";
+import { isUuid } from "@/lib/validation/primitives";
 
 export const dynamic = "force-dynamic";
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function inputFrom(body: Record<string, unknown>) {
   try { return parseOfferInput(body); }
@@ -24,7 +25,7 @@ function inputFrom(body: Record<string, unknown>) {
 }
 function offerIdFrom(body: Record<string, unknown>) {
   const id = textValue(body.id, 50);
-  if (!uuid.test(id)) throw new ApiError("Offer not found.", 404);
+  if (!isUuid(id)) throw new ApiError("Offer not found.", 404);
   return id;
 }
 function toStored(input: OfferInput) {
@@ -38,6 +39,7 @@ function toStored(input: OfferInput) {
 /** Merchant promotion library. Paired listings are proxied so Marketplace stays authoritative. */
 export async function GET(request: NextRequest) {
   try {
+    await rateLimit(request, "offers-read", 120);
     const { business } = await requireBusiness("offers.read");
     if (await getMarketplaceLink(business.id)) {
       const remote = await marketplaceFetch(business.id, "/api/integration/merchant/offers");
@@ -64,15 +66,17 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    sameOrigin(request); const { business } = await requireBusiness("offers.write"); const body = await readJson(request, BODY_LIMITS.offers);
+    sameOrigin(request); await rateLimit(request, "offers-write", 30); const { business } = await requireBusiness("offers.write"); const body = await readJson(request, BODY_LIMITS.offers);
     if (await getMarketplaceLink(business.id)) {
       const remote = await marketplaceFetch(business.id, "/api/integration/merchant/offers", { method: "POST", body: JSON.stringify(body) });
       const offer = parseMarketplaceResponse(remote, (payload) => parseRemoteOffer(payload, business.id));
+      await invalidateBusinessReadCachesBestEffort(business.id);
       return NextResponse.json({ offer }, { status: 201 });
     }
     const input = inputFrom(body);
     try {
       const [offer] = await db.insert(offers).values({ ...toStored(input), businessId: business.id }).returning();
+      await invalidateBusinessReadCachesBestEffort(business.id);
       return NextResponse.json({ offer: offerDto(offer) }, { status: 201 });
     } catch (error) {
       if (isUniqueViolation(error)) throw new ApiError("That code is already in use. Choose another one.", 409);
@@ -83,10 +87,11 @@ export async function POST(request: NextRequest) {
 
 export async function PATCH(request: NextRequest) {
   try {
-    sameOrigin(request); const { business } = await requireBusiness("offers.write"); const body = await readJson(request, BODY_LIMITS.offers);
+    sameOrigin(request); await rateLimit(request, "offers-write", 30); const { business } = await requireBusiness("offers.write"); const body = await readJson(request, BODY_LIMITS.offers);
     if (await getMarketplaceLink(business.id)) {
       const remote = await marketplaceFetch(business.id, "/api/integration/merchant/offers", { method: "PATCH", body: JSON.stringify(body) });
       const offer = parseMarketplaceResponse(remote, (payload) => parseRemoteOffer(payload, business.id));
+      await invalidateBusinessReadCachesBestEffort(business.id);
       return NextResponse.json({ offer });
     }
     const id = offerIdFrom(body);
@@ -99,6 +104,7 @@ export async function PATCH(request: NextRequest) {
     try {
       const [offer] = await db.update(offers).set(changes).where(and(eq(offers.id, id), eq(offers.businessId, business.id))).returning();
       if (!offer) throw new ApiError("This offer changed on another device. Refresh and try again.", 409);
+      await invalidateBusinessReadCachesBestEffort(business.id);
       return NextResponse.json({ offer: offerDto(offer) });
     } catch (error) {
       if (isUniqueViolation(error)) throw new ApiError("That code is already in use. Choose another one.", 409);
@@ -109,16 +115,18 @@ export async function PATCH(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
-    sameOrigin(request); const { business } = await requireBusiness("offers.write"); const body = await readJson(request, BODY_LIMITS.offers);
+    sameOrigin(request); await rateLimit(request, "offers-write", 30); const { business } = await requireBusiness("offers.write"); const body = await readJson(request, BODY_LIMITS.offers);
     if (await getMarketplaceLink(business.id)) {
       const remote = await marketplaceFetch(business.id, "/api/integration/merchant/offers", { method: "DELETE", body: JSON.stringify(body) });
       parseMarketplaceResponse(remote, parseRemoteOk);
+      await invalidateBusinessReadCachesBestEffort(business.id);
       return NextResponse.json({ ok: true });
     }
     const id = offerIdFrom(body);
     const [offer] = await db.update(offers).set({ archived: true, active: false, updatedAt: new Date() })
       .where(and(eq(offers.id, id), eq(offers.businessId, business.id), eq(offers.archived, false))).returning();
     if (!offer) throw new ApiError("Offer not found.", 404);
+    await invalidateBusinessReadCachesBestEffort(business.id);
     return NextResponse.json({ ok: true });
   } catch (error) { return fail(error, request); }
 }

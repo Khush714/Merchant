@@ -47,6 +47,7 @@ export async function listingFor(userId: string, activeBusinessId?: string | nul
 
 export async function GET(request: NextRequest) {
   try {
+    await rateLimit(request, "auth-read", 120);
     const user = await currentUser();
     if (!user) return NextResponse.json({ user: null, business: null, role: null, businesses: [], verificationRequired: verificationRequired() });
     const context = await sessionContext();

@@ -11,6 +11,6 @@ export async function requireAdmin(request: NextRequest, event: string, bucket =
   const suppliedHash = Buffer.from(sha256(supplied), "hex");
   if (!configured || !supplied || expectedHash.length !== suppliedHash.length || !timingSafeEqual(expectedHash, suppliedHash)) {
     await recordAudit({ request, event, outcome: "denied", detail: { reason: "invalid_token" } });
-    throw new ApiError("Not authorised.", 403);
+    throw new ApiError("Not authorised.", 401);
   }
 }

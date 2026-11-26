@@ -1,11 +1,14 @@
 import type { AppRole, StaffRole } from "@/lib/roles";
 import type { PaymentState } from "@/lib/payment-state";
 import type { DayPart, DeliveryZone, ServicePoint, WeeklyDayHours } from "@/lib/service-config";
+import type { DeliveryAction, DeliveryEvent, DeliveryState, FulfilmentChannel, OrderDelivery } from "@/lib/delivery-workflow";
 
 export type { DayPart, DeliveryZone, ServicePoint, WeeklyDayHours } from "@/lib/service-config";
+export type { DeliveryAction, DeliveryEvent, DeliveryState, FulfilmentChannel, OrderDelivery } from "@/lib/delivery-workflow";
 
 export type AuthUser = { id: string; email: string; emailVerified: boolean };
 export type BusinessType = "restaurant" | "vendor";
+/** `out_for_delivery` is retained only for historical rows; no new action produces it. */
 export type OrderStatus = "new" | "accepted" | "preparing" | "ready" | "out_for_delivery" | "completed" | "rejected" | "cancelled";
 export type Business = {
   id: string; type: BusinessType; name: string; ownerName: string; phone: string; address: string;
@@ -59,8 +62,12 @@ export type Order = {
   rating: number | null; review: string; feedbackAt: string | null;
   merchantResponse: string; merchantRespondedAt: string | null;
   offerId: string | null; offerCode: string; discount: number;
-  /** Provider-sourced state from signed webhooks; absent for demo and unpaired orders until an event arrives. */
+  /** Provider-sourced state from signed webhooks; verification only, never a rider assignment claim. */
   courierStatus?: string; courierTrackingId?: string; courierUpdatedAt?: string | null;
+  /** Explicit, verifiable delivery facts. Kitchen status alone never implies pickup or delivery. */
+  delivery?: OrderDelivery;
+  allowedActions?: DeliveryAction[];
+  fulfilmentChannel?: FulfilmentChannel;
   paymentReference?: string; paymentUpdatedAt?: string | null;
 };
 export type SettlementStatus = "pending" | "paid" | "failed" | "reversed";

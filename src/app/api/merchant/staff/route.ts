@@ -5,9 +5,9 @@ import { staffMembers, users } from "@/db/schema";
 import { isStaffRole } from "@/lib/roles";
 import { ApiError, BODY_LIMITS, fail, rateLimit, readJson, recordAudit, requireBusiness, sameOrigin, textValue } from "@/lib/server";
 import type { StaffMember } from "@/lib/types";
+import { isUuid } from "@/lib/validation/primitives";
 
 export const dynamic = "force-dynamic";
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function dto(row: typeof staffMembers.$inferSelect, email: string): StaffMember {
@@ -22,6 +22,7 @@ function dto(row: typeof staffMembers.$inferSelect, email: string): StaffMember 
 /** Staff access belongs to the outlet owner. Every operation is audited and never proxied. */
 export async function GET(request: NextRequest) {
   try {
+    await rateLimit(request, "staff-read", 120);
     const { business } = await requireBusiness("staff.write");
     const rows = await db.select({ member: staffMembers, email: users.email })
       .from(staffMembers).innerJoin(users, eq(staffMembers.userId, users.id))
@@ -70,7 +71,7 @@ export async function PATCH(request: NextRequest) {
     const { user, business } = await requireBusiness("staff.write");
     const body = await readJson(request, BODY_LIMITS.staff);
     const id = textValue(body.id, 50);
-    if (!uuid.test(id)) throw new ApiError("Staff member not found.", 404);
+    if (!isUuid(id)) throw new ApiError("Staff member not found.", 404);
     const [existing] = await db.select().from(staffMembers)
       .where(and(eq(staffMembers.id, id), eq(staffMembers.businessId, business.id))).limit(1);
     if (!existing) throw new ApiError("Staff member not found.", 404);
@@ -99,7 +100,7 @@ export async function DELETE(request: NextRequest) {
     const { user, business } = await requireBusiness("staff.write");
     const body = await readJson(request, BODY_LIMITS.staff);
     const id = textValue(body.id, 50);
-    if (!uuid.test(id)) throw new ApiError("Staff member not found.", 404);
+    if (!isUuid(id)) throw new ApiError("Staff member not found.", 404);
     const [row] = await db.update(staffMembers)
       .set({ status: "removed", updatedAt: new Date() })
       .where(and(eq(staffMembers.id, id), eq(staffMembers.businessId, business.id))).returning();

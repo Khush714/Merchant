@@ -9,6 +9,7 @@ export const dynamic = "force-dynamic";
 /** Refund inbox. Paired outlets read their authoritative refund state in Marketplace. */
 export async function GET(request: NextRequest) {
   try {
+    await rateLimit(request, "refunds-read", 120);
     const { business, role } = await requireBusiness("payments.read");
     if (await getMarketplaceLink(business.id)) {
       const paired: RefundInbox = {

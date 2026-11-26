@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { complianceFail } from "@/lib/compliance-api";
 import { findInvoice, invoiceDto, invoicePdfContext } from "@/lib/compliance-data";
 import { buildInvoicePdf } from "@/lib/invoice-pdf";
-import { ApiError, requireBusiness } from "@/lib/server";
+import { ApiError, rateLimit, requireBusiness } from "@/lib/server";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +11,7 @@ type Context = { params: Promise<{ id: string }> };
 /** Generates a labelled mirror/pro forma PDF from local metadata; it never claims to be the original. */
 export async function GET(request: NextRequest, { params }: Context) {
   try {
+    await rateLimit(request, "compliance-invoice-pdf", 20);
     const { business } = await requireBusiness("compliance.read");
     const { id } = await params;
     const row = await findInvoice(business.id, id);

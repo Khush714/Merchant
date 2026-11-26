@@ -2,11 +2,12 @@ import { asc, eq } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { businesses } from "@/db/schema";
-import { cleanClosureReason, parseClosureUntil, parseScheduledLeaves } from "@/lib/closure";
+import { activePauseUntil, parseScheduledLeaves } from "@/lib/closure";
 import { applyRemoteRestaurant, parseRemoteRestaurantResponse, type RemoteRestaurant } from "@/lib/marketplace-payload";
 import { parseDayParts, parseDeliveryZones, parseServiceLocation, parseWeeklyHours } from "@/lib/service-config";
 import { getMarketplaceLink, marketplaceFetch, parseMarketplaceResponse } from "@/lib/marketplace-bridge";
-import { ApiError, BODY_LIMITS, fail, readJson, requireBusiness, requireUser, sameOrigin, setActiveBusinessForSession, textValue } from "@/lib/server";
+import { applyStorePause, parseStorePause, reconcileExpiredPause } from "@/lib/store-pause";
+import { ApiError, BODY_LIMITS, fail, rateLimit, readJson, recordAudit, requireBusiness, requireUser, sameOrigin, setActiveBusinessForSession, textValue } from "@/lib/server";
 
 export const dynamic = "force-dynamic";
 
@@ -27,12 +28,17 @@ function withRemote<T extends object>(business: T, remote: RemoteRestaurant | nu
   return remote ? applyRemoteRestaurant(business, remote) : business;
 }
 export async function GET(request: NextRequest) {
-  try { const { business } = await requireBusiness("overview.read"); return NextResponse.json({ business }); }
+  try {
+    await rateLimit(request, "business-read", 120);
+    const { business } = await requireBusiness("overview.read");
+    return NextResponse.json({ business: await reconcileExpiredPause(business) });
+  }
   catch (error) { return fail(error, request); }
 }
 export async function POST(request: NextRequest) {
   try {
     sameOrigin(request);
+    await rateLimit(request, "business-create", 20);
     const user = await requireUser();
     const body = await readJson(request, BODY_LIMITS.business);
     if (body.type !== "restaurant" && body.type !== "vendor") throw new ApiError("Choose a business type.");
@@ -53,11 +59,16 @@ export async function POST(request: NextRequest) {
 export async function PATCH(request: NextRequest) {
   try {
     sameOrigin(request);
-    const { business } = await requireBusiness("settings.write");
+    await rateLimit(request, "business-settings", 20);
+    const { user, business } = await requireBusiness("settings.write");
     const body = await readJson(request, BODY_LIMITS.business);
     const linked = Boolean(await getMarketplaceLink(business.id));
     if (body.action === "availability") {
       if (typeof body.isOpen !== "boolean") throw new ApiError("Invalid availability.");
+      // A timed pause is an upstream hard stop. Letting the base switch reopen
+      // during it would publish isActive:true to canonical Marketplace while
+      // Merchant still shows the outlet paused.
+      if (body.isOpen && activePauseUntil(business)) throw new ApiError("New orders are paused. Resume the pause before reopening the store.", 409);
       if (body.isOpen && business.approvalStatus !== "approved" && !linked) throw new ApiError("Your listing must be approved before it can accept orders.", 403);
       const remoteRestaurant = linked
         ? parseMarketplaceResponse(
@@ -70,34 +81,10 @@ export async function PATCH(request: NextRequest) {
     }
     if (body.action === "closure") {
       if (typeof body.closed !== "boolean") throw new ApiError("Invalid closure state.");
-      let reason: string, until: string | null;
-      try {
-        reason = cleanClosureReason(body.reason);
-        until = body.closed ? parseClosureUntil(body.until) : null;
-      } catch (error) { throw invalidClosure(error); }
-      if (body.closed && !until && !reason) throw new ApiError("Add a reason or choose when to reopen.");
-      // Closing leaves the base switch alone so timed closures expire by themselves;
-      // "Reopen now" is an explicit request to be open, so it restores that switch too.
-      const isOpen = body.closed ? business.isOpen : true;
-      if (isOpen && business.approvalStatus !== "approved" && !linked) {
-        throw new ApiError("Your listing must be approved before it can accept orders.", 403);
-      }
-      const remoteRestaurant = linked
-        ? parseMarketplaceResponse(
-            await marketplaceFetch(business.id, "/api/integration/merchant/business", {
-              method: "PATCH",
-              body: JSON.stringify({
-                isActive: isOpen, closureReason: reason, closureUntil: until,
-                scheduledLeaves: business.scheduledLeaves ?? [],
-              }),
-            }),
-            parseRemoteRestaurantResponse,
-          )
-        : null;
-      const [updated] = await db.update(businesses).set({
-        isOpen, closureReason: reason, closureUntil: until ? new Date(until) : null, updatedAt: new Date(),
-      }).where(eq(businesses.id, business.id)).returning();
-      return NextResponse.json({ business: remoteRestaurant ? applyRemoteRestaurant(updated, remoteRestaurant) : updated });
+      const { reason, until } = parseStorePause({ closed: body.closed, reason: body.reason, minutes: body.minutes, until: body.until });
+      const updated = await applyStorePause(business, body.closed, reason, until);
+      await recordAudit({ request, event: body.closed ? "store.pause" : "store.resume", outcome: "success", userId: user.id, businessId: business.id, detail: { reason, until, source: "settings" } });
+      return NextResponse.json({ business: updated });
     }
     if (body.action === "leaves") {
       let leaves;

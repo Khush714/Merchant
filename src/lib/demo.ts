@@ -1,3 +1,4 @@
+import { allowedActions, defaultDelivery } from "@/lib/delivery-workflow.ts";
 import type { Business, FeedbackSummary, MenuItem, MenuModifierGroup, Offer, Order, Overview } from "@/lib/types";
 
 // Explicitly isolated, non-persistent sample workspace. Never used by authenticated API routes.
@@ -29,15 +30,25 @@ const noOffer = { offerId: null, offerCode: "", discount: 0 } as const;
 const stamp = (days: number) => ago(days * 1440);
 
 export function makeDemoOrders(): Order[] {
-  return [
+  const orders: Order[] = [
     { id: "demo-order-1", orderNumber: 2847, businessId: "demo", customerName: "Rahul S.", customerNote: "Please make it less spicy.", total: 56700, status: "new", fulfilment: "delivery", deliveryAddress: "Indiranagar, Bengaluru", paymentStatus: "paid", paymentMethod: "online", prepMinutes: null, rejectionReason: "", ...noOffer, ...noFeedback, createdAt: ago(3), updatedAt: ago(3), items: [{ id: "a", name: "Butter Chicken", quantity: 1, unitPrice: 38900 }, { id: "b", name: "Garlic Butter Naan", quantity: 2, unitPrice: 8900 }] },
     { id: "demo-order-2", orderNumber: 2846, businessId: "demo", customerName: "Priya M.", customerNote: "", total: 47800, status: "new", fulfilment: "pickup", deliveryAddress: "", paymentStatus: "paid", paymentMethod: "online", prepMinutes: null, rejectionReason: "", ...noOffer, ...noFeedback, createdAt: ago(6), updatedAt: ago(6), items: [{ id: "c", name: "Paneer Tikka Masala", quantity: 1, unitPrice: 34900 }, { id: "d", name: "Mango Lassi", quantity: 1, unitPrice: 12900 }] },
     { id: "demo-order-3", orderNumber: 2845, businessId: "demo", customerName: "Arjun K.", customerNote: "", total: 33440, status: "preparing", fulfilment: "delivery", deliveryAddress: "Indiranagar, Bengaluru", paymentStatus: "paid", paymentMethod: "online", prepMinutes: 20, rejectionReason: "", offerId: "demo-offer-1", offerCode: "WELCOME20", discount: 8360, ...noFeedback, createdAt: ago(14), updatedAt: ago(10), items: [{ id: "e", name: "Chicken Biryani", quantity: 1, unitPrice: 32900 }, { id: "f", name: "Garlic Butter Naan", quantity: 1, unitPrice: 8900 }] },
-    { id: "demo-order-6", orderNumber: 2848, businessId: "demo", customerName: "Meera T.", customerNote: "Leave at the door, please.", total: 38900, status: "out_for_delivery", fulfilment: "delivery", deliveryAddress: "12th Main, Indiranagar, Bengaluru", paymentStatus: "paid", paymentMethod: "online", prepMinutes: 15, rejectionReason: "", ...noOffer, ...noFeedback, createdAt: ago(31), updatedAt: ago(4), items: [{ id: "i", name: "Butter Chicken", quantity: 1, unitPrice: 38900 }] },
+    { id: "demo-order-6", orderNumber: 2848, businessId: "demo", customerName: "Meera T.", customerNote: "Leave at the door, please.", total: 38900, status: "ready", fulfilment: "delivery", deliveryAddress: "12th Main, Indiranagar, Bengaluru", paymentStatus: "paid", paymentMethod: "online", prepMinutes: 15, rejectionReason: "", ...noOffer, ...noFeedback, delivery: { state: "BOOKING_RECORDED", reference: "DEMO-ONLY-BOOKING", recordedAt: ago(4), pickupConfirmedAt: null, deliveredAt: null, events: [] }, createdAt: ago(31), updatedAt: ago(4), items: [{ id: "i", name: "Butter Chicken", quantity: 1, unitPrice: 38900 }] },
     { id: "demo-order-4", orderNumber: 2844, businessId: "demo", customerName: "Neha R.", customerNote: "", total: 69800, status: "ready", fulfilment: "pickup", deliveryAddress: "", paymentStatus: "unpaid", paymentMethod: "cash", prepMinutes: 15, rejectionReason: "", ...noOffer, ...noFeedback, createdAt: ago(26), updatedAt: ago(5), items: [{ id: "g", name: "Paneer Tikka Masala", quantity: 2, unitPrice: 34900 }] },
     { id: "demo-order-5", orderNumber: 2843, businessId: "demo", customerName: "Vikram P.", customerNote: "", total: 65800, status: "completed", fulfilment: "pickup", deliveryAddress: "", paymentStatus: "paid", paymentMethod: "online", prepMinutes: 20, rejectionReason: "", ...noOffer, rating: 2, review: "Biryani was cold by the time I collected it.", feedbackAt: ago(12), merchantResponse: "", merchantRespondedAt: null, createdAt: ago(44), updatedAt: ago(15), items: [{ id: "h", name: "Chicken Biryani", quantity: 2, unitPrice: 32900 }] },
     { id: "demo-order-7", orderNumber: 2842, businessId: "demo", customerName: "Sneha L.", customerNote: "", total: 47800, status: "completed", fulfilment: "pickup", deliveryAddress: "", paymentStatus: "paid", paymentMethod: "online", prepMinutes: 15, rejectionReason: "", ...noOffer, rating: 5, review: "Loved the naan, thank you!", feedbackAt: ago(55), merchantResponse: "Thanks for the kind words, Sneha!", merchantRespondedAt: ago(50), createdAt: ago(70), updatedAt: ago(49), items: [{ id: "j", name: "Paneer Tikka Masala", quantity: 1, unitPrice: 34900 }, { id: "k", name: "Garlic Butter Naan", quantity: 1, unitPrice: 8900 }] },
   ];
+  return orders.map((order) => {
+    const delivery = order.delivery ?? defaultDelivery(order);
+    const fulfilmentChannel = order.fulfilmentChannel ?? "MERCHANT_APP";
+    return {
+      ...order,
+      delivery,
+      fulfilmentChannel,
+      allowedActions: allowedActions({ ...order, delivery, fulfilmentChannel }),
+    };
+  });
 }
 
 export function makeDemoOffers(orders: Order[]): Offer[] {
