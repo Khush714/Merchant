@@ -182,10 +182,11 @@ export function optionalDayParts(value: unknown): DayPart[] | undefined {
   catch { return undefined; }
 }
 
+const indiaNowFormatter = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Kolkata", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
 export function indiaNow(now = new Date()): { day: number; time: string } {
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Asia/Kolkata", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  }).formatToParts(now);
+  const parts = indiaNowFormatter.formatToParts(now);
   const weekday = parts.find((part) => part.type === "weekday")?.value ?? "Mon";
   const day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(weekday);
   const hour = parts.find((part) => part.type === "hour")?.value ?? "00";

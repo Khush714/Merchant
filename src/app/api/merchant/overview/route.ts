@@ -7,6 +7,7 @@ import { applyRemoteRestaurant, parseRemoteOverview } from "@/lib/marketplace-pa
 import { getMarketplaceLink, marketplaceFetch, parseMarketplaceResponse } from "@/lib/marketplace-bridge";
 import { can } from "@/lib/roles";
 import { fail, requireBusiness } from "@/lib/server";
+import { reconcileExpiredPause } from "@/lib/store-pause";
 import type { FeedbackSummary, Settlement, SettlementSync, SettlementTotals } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -57,7 +58,8 @@ async function savedTotals(businessId: string): Promise<SettlementTotals> {
 
 export async function GET(request: NextRequest) {
   try {
-    const { business, role } = await requireBusiness("overview.read");
+    const { business: storedBusiness, role } = await requireBusiness("overview.read");
+    const business = await reconcileExpiredPause(storedBusiness);
     const canSeeSettlements = can(role, "settlements.read");
     const link = await getMarketplaceLink(business.id);
     const lastSyncedAt = iso(link?.settlementsSyncedAt ?? null);

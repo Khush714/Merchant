@@ -1,4 +1,5 @@
 import { boolean, doublePrecision, index, integer, jsonb, pgTable, primaryKey, serial, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import type { MenuImportApplyResponse, MenuImportPayload, MenuImportSummary } from "@/lib/menu-import-core";
 import type { DayPart, DeliveryZone, WeeklyDayHours } from "@/lib/service-config";
 import type { SettlementLineSnapshot } from "@/lib/types";
 import { DEFAULT_DELIVERY_RADIUS_METERS } from "@/lib/service-config";
@@ -99,6 +100,8 @@ export const businesses = pgTable("businesses", {
   weeklyHours: jsonb("weekly_hours").$type<WeeklyDayHours[]>().notNull().default([]),
   /** Active time-window menus; an empty item list means the full menu. */
   dayParts: jsonb("day_parts").$type<DayPart[]>().notNull().default([]),
+  /** Optimistic guard for full menu replacements. Paired outlets take this from Marketplace. */
+  menuRevision: integer("menu_revision").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
@@ -124,6 +127,8 @@ export const staffMembers = pgTable("staff_members", {
 export const menuItems = pgTable("menu_items", {
   id: uuid("id").primaryKey().defaultRandom(),
   businessId: uuid("business_id").notNull().references(() => businesses.id),
+  /** Stable key supplied by a full menu import. Legacy rows are backfilled with their id. */
+  externalId: text("external_id"),
   name: text("name").notNull(),
   description: text("description").notNull().default(""),
   price: integer("price").notNull(),
@@ -136,30 +141,41 @@ export const menuItems = pgTable("menu_items", {
   archived: boolean("archived").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-}, (table) => [index("menu_business_idx").on(table.businessId, table.archived)]);
+}, (table) => [
+  index("menu_business_idx").on(table.businessId, table.archived),
+  uniqueIndex("menu_items_business_external_id_idx").on(table.businessId, table.externalId),
+]);
 
 /** Local/demo modifier groups. Paired listings use the Marketplace copies instead. */
 export const menuModifierGroups = pgTable("menu_modifier_groups", {
   id: uuid("id").primaryKey().defaultRandom(),
   businessId: uuid("business_id").notNull().references(() => businesses.id, { onDelete: "cascade" }),
+  externalId: text("external_id"),
   name: text("name").notNull(),
   minSelect: integer("min_select").notNull().default(0),
   maxSelect: integer("max_select").notNull().default(1),
   isActive: boolean("is_active").notNull().default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-}, (table) => [index("menu_mod_groups_business_idx").on(table.businessId)]);
+}, (table) => [
+  index("menu_mod_groups_business_idx").on(table.businessId),
+  uniqueIndex("menu_mod_groups_business_external_id_idx").on(table.businessId, table.externalId),
+]);
 
 export const menuModifierOptions = pgTable("menu_modifier_options", {
   id: uuid("id").primaryKey().defaultRandom(),
   groupId: uuid("group_id").notNull().references(() => menuModifierGroups.id, { onDelete: "cascade" }),
   businessId: uuid("business_id").notNull().references(() => businesses.id, { onDelete: "cascade" }),
+  externalId: text("external_id"),
   name: text("name").notNull(),
   priceCents: integer("price_cents").notNull().default(0),
   isVeg: boolean("is_veg").notNull().default(true),
   available: boolean("available").notNull().default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-}, (table) => [index("menu_mod_options_group_idx").on(table.groupId)]);
+}, (table) => [
+  index("menu_mod_options_group_idx").on(table.groupId),
+  uniqueIndex("menu_mod_options_group_external_id_idx").on(table.groupId, table.externalId),
+]);
 
 export const menuItemModifierGroups = pgTable("menu_item_modifier_groups", {
   menuItemId: uuid("menu_item_id").notNull().references(() => menuItems.id, { onDelete: "cascade" }),
@@ -168,6 +184,35 @@ export const menuItemModifierGroups = pgTable("menu_item_modifier_groups", {
 }, (table) => [
   primaryKey({ columns: [table.menuItemId, table.modifierGroupId] }),
   index("menu_item_mod_groups_business_idx").on(table.businessId),
+]);
+
+/**
+ * Previewed full menu replacements. The normalised payload is stored server-side
+ * so a browser cannot swap it between preview and owner confirmation. Raw CSV
+ * bytes are never retained; content_hash is enough to detect retries.
+ */
+export const menuImports = pgTable("menu_imports", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  businessId: uuid("business_id").notNull().references(() => businesses.id, { onDelete: "cascade" }),
+  contentHash: text("content_hash").notNull(),
+  fileName: text("file_name").notNull().default(""),
+  source: text("source").notNull().default("local"),
+  status: text("status").notNull().default("previewed"),
+  expectedRevision: integer("expected_revision").notNull().default(0),
+  resultRevision: integer("result_revision"),
+  payload: jsonb("payload").$type<MenuImportPayload>().notNull(),
+  summary: jsonb("summary").$type<MenuImportSummary>().notNull(),
+  warnings: jsonb("warnings").$type<string[]>().notNull().default([]),
+  result: jsonb("result").$type<MenuImportApplyResponse>(),
+  error: text("error"),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  appliedAt: timestamp("applied_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("menu_imports_business_created_idx").on(table.businessId, table.createdAt),
+  index("menu_imports_business_status_idx").on(table.businessId, table.status, table.expiresAt),
 ]);
 
 /** Merchant-created promotions. Paired listings keep offers in Marketplace; these rows stay local. */
@@ -206,6 +251,10 @@ export const orders = pgTable("orders", {
   status: text("status").notNull().default("new"),
   fulfilment: text("fulfilment").notNull().default("pickup"),
   deliveryAddress: text("delivery_address").notNull().default(""),
+  /** Explicit delivery facts are separate from kitchen status; legacy rows stay UNVERIFIED. */
+  deliveryState: text("delivery_state").notNull().default("NOT_STARTED"),
+  deliveryBookingReference: text("delivery_booking_reference"),
+  deliveryStateUpdatedAt: timestamp("delivery_state_updated_at", { withTimezone: true }),
   paymentStatus: text("payment_status").notNull().default("unpaid"),
   paymentMethod: text("payment_method").notNull().default("cash"),
   /** Provider-sourced state from signed courier/payment webhooks; blank until an event arrives. */
@@ -254,6 +303,29 @@ export const orderEvents = pgTable("order_events", {
   reason: text("reason").notNull().default(""),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [index("order_events_order_idx").on(table.orderId)]);
+
+/** Append-only, idempotent audit of the merchant's explicit delivery facts. */
+export const deliveryEvents = pgTable("delivery_events", {
+  id: serial("id").primaryKey(),
+  businessId: uuid("business_id").notNull().references(() => businesses.id, { onDelete: "cascade" }),
+  orderId: uuid("order_id").notNull().references(() => orders.id, { onDelete: "cascade" }),
+  action: text("action").notNull(),
+  fromState: text("from_state"),
+  toState: text("to_state").notNull(),
+  fromStatus: text("from_status").notNull(),
+  toStatus: text("to_status").notNull(),
+  reference: text("reference"),
+  actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
+  source: text("source").notNull(),
+  idempotencyKey: text("idempotency_key").notNull(),
+  occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  reason: text("reason").notNull().default(""),
+}, (table) => [
+  uniqueIndex("delivery_events_order_idempotency_idx").on(table.orderId, table.idempotencyKey),
+  index("delivery_events_business_created_idx").on(table.businessId, table.createdAt),
+  index("delivery_events_order_created_idx").on(table.orderId, table.createdAt),
+]);
 
 /** Durable, idempotent log of signed courier/payment events. Event ids dedupe provider retries. */
 export const providerEvents = pgTable("provider_events", {

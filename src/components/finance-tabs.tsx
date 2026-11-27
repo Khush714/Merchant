@@ -5,10 +5,17 @@
  * Mutations update that cache optimistically and revalidate in the background.
  */
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { AlertTriangle, CheckCircle2, CircleDollarSign, CreditCard, Download, FileText, Info, Play, Plus, RefreshCw, RotateCcw, ShieldCheck } from "lucide-react";
 import { api } from "@/components/dialogs";
 import { can, type AppRole } from "@/lib/roles";
+import {
+  PAYOUT_CYCLES,
+  type PayoutAutomationDto,
+  type PayoutBatchDto,
+  type PayoutCycle,
+  type PayoutSettingsDto,
+} from "@/lib/payout-automation-payload";
 import {
   money,
   type FeeScheduleDto,
@@ -65,7 +72,7 @@ function today() { return new Date().toISOString().slice(0, 10); }
 function monthStart() { return `${today().slice(0, 8)}01`; }
 function errMessage(error: unknown) { return error instanceof Error ? error.message : "Something went wrong."; }
 
-export function FinanceTabs({ active, role, demo, businessId, epoch, onChanged, notify }: Props) {
+export const FinanceTabs = memo(function FinanceTabs({ active, role, demo, businessId, epoch, onChanged, notify }: Props) {
   const [finance, setFinance] = useState<FinanceSummary>(ZERO_FINANCE);
   const [lines, setLines] = useState<SettlementLineRecord[]>([]);
   const [lineCursor, setLineCursor] = useState<string | null>(null);
@@ -74,6 +81,9 @@ export function FinanceTabs({ active, role, demo, businessId, epoch, onChanged, 
   const [refunds, setRefunds] = useState<RefundInbox>(EMPTY_REFUNDS);
   const [statements, setStatements] = useState<StatementRecord[]>([]);
   const [payouts, setPayouts] = useState<PayoutInbox>(EMPTY_PAYOUTS);
+  const [automation, setAutomation] = useState<PayoutAutomationDto | null>(null);
+  const [automationBatch, setAutomationBatch] = useState<PayoutBatchDto | null>(null);
+  const [confirmingApproval, setConfirmingApproval] = useState(false);
   const [recon, setRecon] = useState<ReconciliationReportDto>(EMPTY_RECON);
   const [fee, setFee] = useState<FeeScheduleDto | null>(null);
   const [busy, setBusy] = useState(false);
@@ -86,7 +96,7 @@ export function FinanceTabs({ active, role, demo, businessId, epoch, onChanged, 
     setLinesLoading(true);
     const get = <T,>(path: string) => api<T>(path, { signal }).catch(() => null);
     try {
-      const [f, l, r, s, p, c, feeData] = await Promise.all([
+      const [f, l, r, s, p, c, feeData, auto] = await Promise.all([
         get<FinanceSummary>("/api/merchant/finance"),
         get<SettlementLinePage>("/api/merchant/settlement-lines?limit=200"),
         get<RefundInbox>("/api/merchant/refunds"),
@@ -94,6 +104,7 @@ export function FinanceTabs({ active, role, demo, businessId, epoch, onChanged, 
         get<PayoutInbox>("/api/merchant/payouts"),
         get<ReconciliationReportDto>("/api/merchant/reconciliation"),
         get<{ schedule: FeeScheduleDto }>("/api/merchant/fees"),
+        get<PayoutAutomationDto>("/api/merchant/payout-automation"),
       ]);
       if (signal.aborted) return;
       if (f) setFinance(f);
@@ -107,6 +118,7 @@ export function FinanceTabs({ active, role, demo, businessId, epoch, onChanged, 
       if (p) setPayouts(p);
       if (c) setRecon(c);
       if (feeData) setFee(feeData.schedule);
+      if (auto) setAutomation(auto);
     } finally {
       if (!signal.aborted) { setBusy(false); setLinesLoading(false); }
     }
@@ -123,9 +135,7 @@ export function FinanceTabs({ active, role, demo, businessId, epoch, onChanged, 
 
   const changed = useCallback(() => {
     onChanged();
-    const controller = new AbortController();
-    void load(controller.signal);
-  }, [load, onChanged]);
+  }, [onChanged]);
 
   // Payout allocation choices load one keyset page at a time instead of silently truncating.
   const loadMoreLines = useCallback(async () => {
@@ -152,6 +162,44 @@ export function FinanceTabs({ active, role, demo, businessId, epoch, onChanged, 
       changed();
     } catch (error) { notify(errMessage(error)); }
     finally { setActionBusy(""); }
+  }
+
+  async function automationPost<T>(path: string, body: unknown, success: string, key: string): Promise<T | null> {
+    if (actionBusy) return null;
+    setActionBusy(key);
+    try {
+      const result = await api<T>(path, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}),
+      });
+      notify(success);
+      changed();
+      return result;
+    } catch (error) { notify(errMessage(error)); return null; }
+    finally { setActionBusy(""); }
+  }
+
+  async function saveAutomationSettings(cycle: PayoutCycle, enabled: boolean) {
+    const result = await automationPost<{ settings: PayoutSettingsDto }>(
+      "/api/merchant/payout-automation/settings", { cycle, enabled },
+      "Payout cycle saved. Future previews use this schedule.", "payout-cycle",
+    );
+    if (result) setAutomation((current) => current ? { ...current, settings: result.settings } : current);
+  }
+
+  async function freezePayoutBatch() {
+    const result = await automationPost<{ batch: PayoutBatchDto }>(
+      "/api/merchant/payout-automation/batches", {},
+      "Payout preview frozen. Review the checksum before approving.", "payout-freeze",
+    );
+    if (result) { setAutomationBatch(result.batch); setConfirmingApproval(false); }
+  }
+
+  async function approvePayoutBatch(batch: PayoutBatchDto) {
+    const result = await automationPost<{ batch: PayoutBatchDto }>(
+      `/api/merchant/payout-automation/batches/${batch.reference}/approve`, { checksum: batch.checksum },
+      "Payout approved and queued. No bank transfer was created.", "payout-approve",
+    );
+    if (result) { setAutomationBatch(result.batch); setConfirmingApproval(false); }
   }
 
   async function openDetail(id: string) {
@@ -283,6 +331,19 @@ export function FinanceTabs({ active, role, demo, businessId, epoch, onChanged, 
   if (active === "payouts") {
     return <>
       {demo ? <div className="info-box">The payout ledger appears here once you leave demo mode.</div> : <>
+        {businessId && <PayoutAutomationPanel
+          key={`${automation?.settings.cycle ?? "none"}:${automation?.settings.enabled ?? "none"}:${automation?.settings.updatedAt ?? "new"}`}
+          data={automation}
+          batch={automationBatch}
+          canWrite={canFinance}
+          busy={busy || !!actionBusy}
+          confirming={confirmingApproval}
+          onConfirmChange={setConfirmingApproval}
+          onSettings={(cycle, enabled) => void saveAutomationSettings(cycle, enabled)}
+          onRefresh={() => { const controller = new AbortController(); void load(controller.signal); }}
+          onFreeze={() => void freezePayoutBatch()}
+          onApprove={(batch) => void approvePayoutBatch(batch)}
+        />}
         <div className="earnings-grid revenue-stats">
           <div className="metric-card"><span className="metric-title">Recorded payouts</span><strong className="metric-value">{money(payouts.summary.totalPaise)}</strong></div>
           <div className="metric-card"><span className="metric-title">Completed</span><strong className="metric-value">{money(payouts.summary.completedPaise)}</strong></div>
@@ -333,7 +394,7 @@ export function FinanceTabs({ active, role, demo, businessId, epoch, onChanged, 
   }
 
   return null;
-}
+});
 
 // ---------------------------------------------------------------- form helpers
 
@@ -400,6 +461,57 @@ function StatementDetailView({ detail }: { detail: StatementDetail }) {
   </div>;
 }
 
+function PayoutAutomationPanel({ data, batch, canWrite, busy, confirming, onConfirmChange, onSettings, onRefresh, onFreeze, onApprove }: {
+  data: PayoutAutomationDto | null;
+  batch: PayoutBatchDto | null;
+  canWrite: boolean;
+  busy: boolean;
+  confirming: boolean;
+  onConfirmChange: (value: boolean) => void;
+  onSettings: (cycle: PayoutCycle, enabled: boolean) => void;
+  onRefresh: () => void;
+  onFreeze: () => void;
+  onApprove: (batch: PayoutBatchDto) => void;
+}) {
+  const settings = data?.settings;
+  const preview = data?.preview ?? null;
+  const [cycle, setCycle] = useState<PayoutCycle>(settings?.cycle ?? "weekly");
+  const [enabled, setEnabled] = useState(settings?.enabled ?? false);
+  if (!data || !settings) return <section className="panel item-report" style={{ marginBottom: 14 }}>
+    <div className="section-heading"><div><h3>Automatic owner payouts</h3><p>Cadence and money preview come from Marketplace. Nothing here moves money.</p></div><span className="settings-icon"><ShieldCheck size={20} /></span></div>
+    <div className="info-box"><Info size={15} /> Owner payout settings are not available for this outlet yet. The Marketplace payout feed could not be loaded, so preview and owner controls stay disabled.</div>
+    <div className="finance-actions"><button className="btn btn-outline" disabled={busy} onClick={onRefresh}><RefreshCw size={15} /> Refresh preview</button></div>
+  </section>;
+
+  const windowLabel = preview ? `${preview.window.periodStart.slice(0, 10)} → ${preview.window.periodEnd.slice(0, 10)}` : "—";
+  return <section className="panel item-report" style={{ marginBottom: 14 }}>
+    <div className="section-heading"><div><h3>Automatic owner payouts</h3><p>Cadence and money preview come from Marketplace. Nothing here moves money.</p></div><span className="settings-icon"><ShieldCheck size={20} /></span></div>
+    <form className="finance-form" onSubmit={(event) => { event.preventDefault(); onSettings(cycle, enabled); }}>
+      <label>Payout cycle<select value={cycle} onChange={(event) => setCycle(event.target.value as PayoutCycle)} disabled={!canWrite || busy}>
+        {PAYOUT_CYCLES.map((value) => <option value={value} key={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}
+      </select></label>
+      <label className="finance-toggle"><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} disabled={!canWrite || busy} /> Automatic payouts</label>
+      {canWrite && <button className="btn btn-outline" type="submit" disabled={busy}><ShieldCheck size={15} /> {busy ? "Saving…" : "Save cycle"}</button>}
+    </form>
+    <div className="finance-row"><span>Next closed window <small>{windowLabel} · {preview?.window.cycle ?? settings.cycle}</small></span><strong>{preview ? money(preview.totals.netPaise) : "—"}</strong></div>
+    <div className="finance-row"><span>Eligible settlements <small>{preview ? `${preview.totals.lineCount} lines · checksum ${preview.checksum}` : "No preview"}</small></span><strong>{preview?.available ? "Priced" : preview?.overflow ? "Too large" : "Unavailable"}</strong></div>
+    <div className="info-box">{data.notice}</div>
+    {!!preview?.exclusions.length && <div className="info-box">{preview.exclusions.length} settlements in the window were excluded from this preview and will not be paid in this batch.</div>}
+    <div className="finance-actions">
+      <button className="btn btn-outline" disabled={busy} onClick={onRefresh}><RefreshCw size={15} /> Refresh preview</button>
+      {canWrite && settings.enabled && preview?.available && <button className="btn btn-primary" disabled={busy} onClick={onFreeze}><CreditCard size={15} /> {busy ? "Freezing…" : "Freeze batch"}</button>}
+    </div>
+    {batch && <div className="variant-panel">
+      <div className="finance-row total"><span>{batch.reference} <small>{batch.status.replaceAll("_", " ")} · {batch.lineCount} lines · checksum {batch.checksum}</small></span><strong>{money(batch.netPaise)}</strong></div>
+      <div className="info-box">{batch.notice}</div>
+      {batch.status === "PREVIEW" && canWrite && !confirming && <div className="finance-actions"><button className="btn btn-primary" disabled={busy} onClick={() => onConfirmChange(true)}><ShieldCheck size={15} /> Approve snapshot…</button></div>}
+      {batch.status === "PREVIEW" && canWrite && confirming && <div className="approval-banner"><Info size={18} /><div><strong>Approve this exact snapshot?</strong><span>Marketplace will reprice {batch.lineCount} settlements and queue an intent for checksum {batch.checksum}. No bank transfer or UTR is created here.</span></div><button disabled={busy} onClick={() => onApprove(batch)}>{busy ? "Approving…" : "Confirm approval"}</button><button disabled={busy} onClick={() => onConfirmChange(false)}>Cancel</button></div>}
+      {batch.status === "APPROVED" && <div className="info-box"><CheckCircle2 size={15} /> Approved and queued in Marketplace. Use “Sync from Marketplace” to mirror it in the ledger below.</div>}
+    </div>}
+    <div className="info-box">Approval is a human gate, not a transfer. A real payout rail, tax sign-off and UTR reconciliation are still required before money moves.</div>
+  </section>;
+}
+
 function PayoutForm({ lines, hasMore, loading, onMore, busy, onSubmit }: {
   lines: SettlementLineRecord[];
   hasMore: boolean;
@@ -416,15 +528,12 @@ function PayoutForm({ lines, hasMore, loading, onMore, busy, onSubmit }: {
   const [search, setSearch] = useState("");
   // Search and a bounded option list keep large ledgers usable without loading
   // the entire history into the DOM. Loaded pages still cover every allocation choice.
+  const searchIndex = useMemo(() => lines.map((line) => ({ line, orderNumber: line.orderNumber.toLowerCase(), settlementId: line.settlementId.toLowerCase(), id: line.id.toLowerCase() })), [lines]);
   const options = useMemo(() => {
     const term = search.trim().toLowerCase();
-    const matched = term
-      ? lines.filter((line) => line.orderNumber.toLowerCase().includes(term)
-        || line.settlementId.toLowerCase().includes(term)
-        || line.id.toLowerCase().includes(term))
-      : lines;
+    const matched = term ? searchIndex.filter((entry) => entry.orderNumber.includes(term) || entry.settlementId.includes(term) || entry.id.includes(term)).map((entry) => entry.line) : lines;
     return matched.slice(0, 100);
-  }, [lines, search]);
+  }, [lines, searchIndex, search]);
   const selected = useMemo(() => lines.find((line) => line.settlementId === settlementId), [lines, settlementId]);
   function submit(event: FormEvent) {
     event.preventDefault();

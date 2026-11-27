@@ -1,9 +1,11 @@
 import "server-only";
 
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { orderEvents, orders, paymentAttempts, providerEvents } from "@/db/schema";
+import { deliveryEvents, orderEvents, orders, paymentAttempts, providerEvents } from "@/db/schema";
 import { isUniqueViolation } from "@/lib/db-errors";
+import { nextProviderDeliveryState } from "@/lib/delivery-workflow.ts";
+import { mapLocalDelivery } from "@/lib/local-order";
 import { getMarketplaceLink } from "@/lib/marketplace-bridge";
 import { nextPaymentState, normalizeFailure, verifyPaymentAmount, type PaymentState } from "@/lib/payment-state";
 import { recordProviderRefund } from "@/lib/refunds";
@@ -16,6 +18,7 @@ import type { NextRequest } from "next/server";
 const COURIER_STATUS: Record<CourierEventType, string> = {
   assigned: "assigned", picked_up: "picked_up", out_for_delivery: "out_for_delivery", delivered: "delivered", failed: "failed",
 };
+const VERIFIED_COURIER_TYPES = new Set(["picked_up", "delivered", "failed"]);
 const PAYMENT_STATUS: Record<PaymentEventType, string> = {
   authorized: "authorized", paid: "paid", failed: "failed", refunded: "refunded",
 };
@@ -26,6 +29,7 @@ export type ProviderEventResult = {
   orderId: string;
   status: string;
   courierStatus: string;
+  deliveryState: string;
   paymentStatus: string;
 };
 
@@ -42,7 +46,13 @@ export async function applyProviderEvent(request: NextRequest, event: ParsedProv
     const [current] = await tx.select().from(orders).where(match).limit(1).for("update");
     if (!current) throw new ApiError("Order not found.", 404);
 
-    const base = { orderId: current.id, status: current.status, courierStatus: current.courierStatus, paymentStatus: current.paymentStatus };
+    const base = {
+      orderId: current.id, status: current.status, courierStatus: current.courierStatus,
+      deliveryState: mapLocalDelivery(current).state, paymentStatus: current.paymentStatus,
+    };
+    const [latestReceived] = await tx.select({ occurredAt: providerEvents.occurredAt }).from(providerEvents).where(and(
+      eq(providerEvents.orderId, current.id), eq(providerEvents.provider, event.provider),
+    )).orderBy(desc(providerEvents.occurredAt)).limit(1);
     let inserted: { id: string };
     try {
       [inserted] = await tx.insert(providerEvents).values({
@@ -55,7 +65,14 @@ export async function applyProviderEvent(request: NextRequest, event: ParsedProv
       throw error;
     }
 
-    const lastAt = event.provider === "courier" ? current.courierUpdatedAt : current.paymentUpdatedAt;
+    const stateAt = event.provider === "courier" ? current.courierUpdatedAt : current.paymentUpdatedAt;
+    // Any received event is a watermark, including one that does not verify a
+    // delivery fact. Otherwise an older event arriving after an ignored event
+    // could still move local state backwards.
+    const receivedAt = latestReceived?.occurredAt ?? null;
+    const lastAt = stateAt && receivedAt
+      ? new Date(Math.max(stateAt.getTime(), receivedAt.getTime()))
+      : stateAt ?? receivedAt;
     if (lastAt && Date.parse(event.occurredAt) <= lastAt.getTime()) {
       await tx.update(providerEvents).set({ outcome: "ignored", reason: "Older event than the current provider state." }).where(eq(providerEvents.id, inserted.id));
       return { ...base, outcome: "ignored", reason: "Older event than the current provider state." };
@@ -64,35 +81,46 @@ export async function applyProviderEvent(request: NextRequest, event: ParsedProv
     const occurredAt = new Date(event.occurredAt);
     if (event.provider === "courier") {
       const type = event.type as CourierEventType;
-      const closed = ["completed", "rejected", "cancelled"].includes(current.status);
-      if (type !== "failed" && current.fulfilment !== "delivery") {
-        await tx.update(providerEvents).set({ outcome: "ignored", reason: "Courier events only apply to delivery orders." }).where(eq(providerEvents.id, inserted.id));
-        return { ...base, outcome: "ignored", reason: "Courier events only apply to delivery orders." };
-      }
-      let nextStatus = current.status;
-      let ignoreReason = "";
-      if (closed) ignoreReason = "Order is already closed.";
-      else if (type === "out_for_delivery") {
-        if (["accepted", "preparing", "ready"].includes(current.status)) nextStatus = "out_for_delivery";
-        else ignoreReason = "Order is not ready for dispatch.";
-      } else if (type === "delivered") {
-        if (["ready", "out_for_delivery"].includes(current.status)) nextStatus = "completed";
-        else ignoreReason = "Order is not ready for delivery completion.";
-      }
-      if (ignoreReason) {
-        await tx.update(providerEvents).set({ outcome: "ignored", reason: ignoreReason }).where(eq(providerEvents.id, inserted.id));
-        return { ...base, outcome: "ignored", reason: ignoreReason };
-      }
+      const delivery = mapLocalDelivery(current);
+      const ignore = async (reason: string) => {
+        await tx.update(providerEvents).set({ outcome: "ignored", reason }).where(eq(providerEvents.id, inserted.id));
+        return { ...base, outcome: "ignored" as const, reason };
+      };
+      if (!VERIFIED_COURIER_TYPES.has(type)) return ignore("Event does not verify a delivery fact.");
+      if (current.fulfilment !== "delivery") return ignore("Courier events only apply to delivery orders.");
+      if (["completed", "rejected", "cancelled"].includes(current.status)) return ignore("Order is already closed.");
+      const nextState = nextProviderDeliveryState(delivery.state, type);
+      if (!nextState) return ignore(type === "delivered"
+        ? "Delivery completion requires a verified pickup; pickup was not inferred."
+        : "This delivery fact does not apply to the current state.");
+
+      const nextStatus = type === "delivered" ? "completed" : current.status;
       const [updated] = await tx.update(orders).set({
-        status: nextStatus, courierStatus: COURIER_STATUS[type],
+        status: nextStatus,
+        courierStatus: COURIER_STATUS[type],
         courierTrackingId: event.trackingId || current.courierTrackingId,
-        courierUpdatedAt: occurredAt, updatedAt: new Date(),
+        courierUpdatedAt: occurredAt,
+        deliveryState: nextState,
+        deliveryStateUpdatedAt: occurredAt,
+        updatedAt: new Date(),
       }).where(eq(orders.id, current.id)).returning();
-      await tx.insert(orderEvents).values({
-        orderId: current.id, fromStatus: current.status, toStatus: updated.status,
-        reason: `Courier ${type.replaceAll("_", " ")} via webhook`,
+      await tx.insert(deliveryEvents).values({
+        businessId: current.businessId, orderId: current.id, action: "PROVIDER_EVENT",
+        fromState: delivery.state, toState: nextState,
+        fromStatus: current.status, toStatus: nextStatus,
+        reference: event.trackingId || event.reference || null,
+        actorId: null, source: `provider:${event.provider}`,
+        idempotencyKey: `provider_${event.provider}_${event.eventId}`,
+        occurredAt, reason: `Verified provider event: ${type.replaceAll("_", " ")}`,
       });
-      return { outcome: "applied", reason: "", orderId: current.id, status: updated.status, courierStatus: updated.courierStatus, paymentStatus: current.paymentStatus };
+      await tx.insert(orderEvents).values({
+        orderId: current.id, fromStatus: current.status, toStatus: nextStatus,
+        reason: `Verified provider event: ${type.replaceAll("_", " ")}`,
+      });
+      return {
+        outcome: "applied", reason: "", orderId: current.id, status: updated.status,
+        courierStatus: updated.courierStatus, deliveryState: nextState, paymentStatus: current.paymentStatus,
+      };
     }
 
     const type = event.type as PaymentEventType;
@@ -157,7 +185,7 @@ export async function applyProviderEvent(request: NextRequest, event: ParsedProv
       orderId: current.id, fromStatus: current.status, toStatus: current.status,
       reason: `Payment ${type} via webhook`,
     });
-    return { outcome: "applied", reason: "", orderId: current.id, status: current.status, courierStatus: current.courierStatus, paymentStatus: updated.paymentStatus };
+    return { outcome: "applied", reason: "", orderId: current.id, status: current.status, courierStatus: current.courierStatus, deliveryState: base.deliveryState, paymentStatus: updated.paymentStatus };
   });
 
   await recordAudit({

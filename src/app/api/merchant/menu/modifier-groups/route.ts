@@ -9,6 +9,7 @@ import {
   parseRemoteMenuModifierGroupResponse,
   parseRemoteMenuModifierGroups,
 } from "@/lib/marketplace-bridge";
+import { bumpLocalMenuRevision } from "@/lib/menu-import";
 import { ApiError, BODY_LIMITS, fail, readJson, requireBusiness, sameOrigin, textValue } from "@/lib/server";
 import type { MenuModifierGroup } from "@/lib/types";
 
@@ -47,6 +48,7 @@ async function localGroups(businessId: string): Promise<MenuModifierGroup[]> {
   ]);
   return groups.map((group) => ({
     id: group.id,
+    externalId: group.externalId ?? undefined,
     name: group.name,
     minSelect: group.minSelect,
     maxSelect: group.maxSelect,
@@ -54,7 +56,7 @@ async function localGroups(businessId: string): Promise<MenuModifierGroup[]> {
     posSynced: false,
     itemCount: links.filter((link) => link.groupId === group.id).length,
     options: options.filter((option) => option.groupId === group.id).map((option) => ({
-      id: option.id, name: option.name, priceCents: option.priceCents,
+      id: option.id, externalId: option.externalId ?? undefined, name: option.name, priceCents: option.priceCents,
       isVeg: option.isVeg, available: option.available, posSynced: false,
     })),
   }));
@@ -106,6 +108,7 @@ export async function POST(request: NextRequest) {
       }
       return group.id;
     });
+    await bumpLocalMenuRevision(business.id);
     return NextResponse.json({ group: await localGroup(business.id, id) }, { status: 201 });
   } catch (error) { return fail(error, request); }
 }
@@ -142,6 +145,7 @@ export async function PATCH(request: NextRequest) {
         }
       }
     });
+    await bumpLocalMenuRevision(business.id);
     return NextResponse.json({ group: await localGroup(business.id, id) });
   } catch (error) { return fail(error, request); }
 }
@@ -158,6 +162,7 @@ export async function DELETE(request: NextRequest) {
     const current = await localGroup(business.id, id);
     if (current.posSynced) throw new ApiError("This group is managed by the connected POS.", 409);
     await db.delete(menuModifierGroups).where(and(eq(menuModifierGroups.id, id), eq(menuModifierGroups.businessId, business.id)));
+    await bumpLocalMenuRevision(business.id);
     return NextResponse.json({ ok: true });
   } catch (error) { return fail(error, request); }
 }

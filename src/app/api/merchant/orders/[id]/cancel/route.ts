@@ -4,6 +4,7 @@ import { ApiError, fail, rateLimit, readJson, recordAudit, requireBusiness, same
 
 export const dynamic = "force-dynamic";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ORDER_CODE = /^[A-Za-z0-9_-]{4,64}$/;
 
 /** Cancel/reject an order with a reason and an optional refund request. Paired outlets stay upstream. */
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -12,12 +13,14 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     await rateLimit(request, "order-cancel", 15);
     const { user, business } = await requireBusiness("orders.write");
     const { id } = await params;
-    if (!uuid.test(id)) throw new ApiError("Order not found.", 404);
-    const body = await readJson<{ expectedStatus?: unknown; nextStatus?: unknown; reason?: unknown; refundPaise?: unknown }>(request, 4096);
+    // Paired ids are alphanumeric order codes; local ids remain UUIDs (enforced in the service).
+    if (!uuid.test(id) && !ORDER_CODE.test(id)) throw new ApiError("Order not found.", 404);
+    const body = await readJson<{ expectedStatus?: unknown; nextStatus?: unknown; reason?: unknown; refundPaise?: unknown; idempotencyKey?: unknown; fulfilmentChannel?: unknown }>(request, 4096);
     const result = await cancelOrder({
       businessId: business.id, actorId: user.id, orderId: id,
       expectedStatus: body.expectedStatus, nextStatus: body.nextStatus,
       reason: body.reason, refundPaise: body.refundPaise,
+      idempotencyKey: body.idempotencyKey, fulfilmentChannel: body.fulfilmentChannel,
     });
     await recordAudit({ request, event: "order.cancel", outcome: "success", businessId: business.id, detail: { orderId: id, status: result.status, refundRequested: result.refundRequested } });
     return NextResponse.json(result);

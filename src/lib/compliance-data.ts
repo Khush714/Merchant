@@ -264,8 +264,8 @@ export async function acceptCurrentAgreement(businessId: string, userId: string,
   return currentAgreementView(businessId);
 }
 
-async function optionalMarketplaceFetch<T>(businessId: string, path: string, init: RequestInit = {}): Promise<T | null> {
-  try { return await marketplaceFetch<T>(businessId, path, init); }
+async function optionalMarketplaceFetch<T>(businessId: string, path: string, init: RequestInit = {}, scope?: "settlements.read" | "finance.write"): Promise<T | null> {
+  try { return await marketplaceFetch<T>(businessId, path, init, scope); }
   catch (error) {
     if (error instanceof ApiError && error.status === 404) return null;
     throw error;
@@ -306,7 +306,7 @@ function localPayoutView(row: ComplianceRow | undefined, message: string, availa
 export async function loadPayoutView(businessId: string): Promise<CompliancePayoutView> {
   const [row, link] = await Promise.all([complianceRow(businessId), getMarketplaceLink(businessId)]);
   if (!link) return localPayoutView(row, "Connect this outlet to Marketplace to manage payout details.", false, false);
-  const payload = await optionalMarketplaceFetch<unknown>(businessId, PAYOUT_PATH);
+  const payload = await optionalMarketplaceFetch<unknown>(businessId, PAYOUT_PATH, {}, "settlements.read");
   if (payload === null) return localPayoutView(row, "Marketplace does not expose payout status on this deployment. Showing the last mirrored state.", false, false);
   const remote = parseOrThrow(payload, parseRemotePayout, "payout status");
   await savePayoutMirror(businessId, remote, row?.payoutMethodLabel ?? "");
@@ -328,7 +328,7 @@ export async function submitPayoutDetails(businessId: string, input: unknown): P
   const masked = maskPayout(normalized);
   let payload: unknown;
   try {
-    payload = await marketplaceFetch<unknown>(businessId, PAYOUT_PATH, { method: "POST", body: JSON.stringify(normalized) });
+    payload = await marketplaceFetch<unknown>(businessId, PAYOUT_PATH, { method: "POST", body: JSON.stringify(normalized) }, "finance.write");
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) throw new ApiError("Marketplace does not expose payout setup on this deployment.", 503);
     throw error;

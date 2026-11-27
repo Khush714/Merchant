@@ -26,10 +26,14 @@ export const REVENUE_PRESETS: { id: Exclude<RevenuePreset, "custom">; label: str
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const IST_OFFSET = 5 * 3_600_000 + 30 * 60_000;
 
+const indiaDayFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+});
+const rangeLabelFormatter = new Intl.DateTimeFormat("en-IN", {
+  timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric",
+});
 function todayLabel(now: Date): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
-  }).format(now);
+  return indiaDayFormatter.format(now);
 }
 
 function parts(label: string): [number, number, number] {
@@ -104,7 +108,6 @@ export function revenueRangeKey(range: RevenueRange): string {
 
 export function revenueRangeLabel(range: RevenueRange): string {
   if (!range.from || !range.to) return "All time";
-  const formatLabel = (value: string) => new Date(`${value}T00:00:00+05:30`)
-    .toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" });
+  const formatLabel = (value: string) => rangeLabelFormatter.format(new Date(`${value}T00:00:00+05:30`));
   return `${formatLabel(range.from)} – ${formatLabel(range.to)}`;
 }

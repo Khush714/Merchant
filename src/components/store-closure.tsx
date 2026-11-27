@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState, type FormEvent } from "react";
 import { CalendarOff, Power, Store } from "lucide-react";
-import { closureState, indiaDate, type ScheduledLeave } from "@/lib/closure";
+import { QUICK_PAUSE_REASONS, closureState, indiaDate, type ScheduledLeave } from "@/lib/closure";
 
 type Props = {
   business: {
@@ -14,18 +14,18 @@ type Props = {
 };
 
 const DURATIONS = [
-  { hours: 1, label: "1 hour" },
-  { hours: 2, label: "2 hours" },
-  { hours: 4, label: "4 hours" },
-  { hours: 12, label: "12 hours" },
-  { hours: 24, label: "24 hours" },
+  { minutes: 30, label: "30 min" },
+  { minutes: 60, label: "1 hour" },
+  { minutes: 120, label: "2 hours" },
+  { minutes: 240, label: "4 hours" },
+  { minutes: 720, label: "12 hours" },
 ];
 
 /** Operational controls that overlay the base open switch, for this outlet only. */
 export function StoreClosure({ business, onSave }: Props) {
   const state = closureState(business);
   const [reason, setReason] = useState("");
-  const [hours, setHours] = useState(2);
+  const [minutes, setMinutes] = useState(60);
   const [leaveDate, setLeaveDate] = useState("");
   const [leaveReason, setLeaveReason] = useState("");
   const [busy, setBusy] = useState("");
@@ -46,8 +46,9 @@ export function StoreClosure({ business, onSave }: Props) {
 
   function closeTemporarily(event: FormEvent) {
     event.preventDefault();
-    const until = new Date(Date.now() + hours * 3_600_000).toISOString();
-    void run("close", { action: "closure", closed: true, reason: reason.trim(), until }, "Temporary closure is live. Orders already placed are unchanged.");
+    // The server resolves the duration from its own clock. Sending a client
+    // timestamp would let a slow or skewed browser extend the closure.
+    void run("close", { action: "closure", closed: true, reason: reason.trim(), minutes }, "Temporary closure is live. Orders already placed are unchanged.");
   }
 
   function addLeave(event: FormEvent) {
@@ -68,7 +69,8 @@ export function StoreClosure({ business, onSave }: Props) {
       </div>
     </div>
     <form className="form-stack" onSubmit={closeTemporarily}>
-      <div className="form-grid"><label>Reason<input maxLength={120} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="e.g. Private event" /></label><label>Reopen after<select value={hours} onChange={(event) => setHours(Number(event.target.value))}>{DURATIONS.map((duration) => <option key={duration.hours} value={duration.hours}>{duration.label}</option>)}</select></label></div>
+      <div className="pause-chips">{QUICK_PAUSE_REASONS.map((preset) => <button type="button" key={preset} aria-pressed={reason === preset || (preset === "Other" && !QUICK_PAUSE_REASONS.slice(0, -1).includes(reason as typeof QUICK_PAUSE_REASONS[number]))} className={reason === preset || (preset === "Other" && !QUICK_PAUSE_REASONS.slice(0, -1).includes(reason as typeof QUICK_PAUSE_REASONS[number])) ? "selected" : ""} onClick={() => setReason(preset === "Other" ? "" : preset)}>{preset}</button>)}</div>
+      <div className="form-grid"><label>Reason<input maxLength={120} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="e.g. Private event" /></label><label>Reopen after<select value={minutes} onChange={(event) => setMinutes(Number(event.target.value))}>{DURATIONS.map((duration) => <option key={duration.minutes} value={duration.minutes}>{duration.label}</option>)}</select></label></div>
       <button className="btn btn-outline" disabled={!!busy}><CalendarOff size={16} /> {busy === "close" ? "Closing…" : "Close temporarily"}</button>
     </form>
     {state.closed && <button className="btn btn-primary" disabled={!!busy} onClick={() => void run("reopen", { action: "closure", closed: false }, "You're open for new orders again.")}><Power size={16} /> {busy === "reopen" ? "Reopening…" : "Reopen now"}</button>}
