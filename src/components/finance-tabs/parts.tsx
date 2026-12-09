@@ -109,18 +109,18 @@ export function PayoutAutomationPanel({ data, batch, canWrite, busy, confirming,
 
   const windowLabel = preview ? `${preview.window.periodStart.slice(0, 10)} → ${preview.window.periodEnd.slice(0, 10)}` : "—";
   return <section className="panel item-report" style={{ marginBottom: 14 }}>
-    <div className="section-heading"><div><h3>Automatic owner payouts</h3><p>Cadence and money preview come from Marketplace. Nothing here moves money.</p></div><span className="settings-icon"><ShieldCheck size={20} /></span></div>
+    <div className="section-heading"><div><h3>Payout preview &amp; approval</h3><p>Cadence, preview and approval intent come from Marketplace. Nothing here moves money.</p></div><span className="settings-icon"><ShieldCheck size={20} /></span></div>
     <form className="finance-form" onSubmit={(event) => { event.preventDefault(); onSettings(cycle, enabled); }}>
       <label>Payout cycle<select value={cycle} onChange={(event) => setCycle(event.target.value as PayoutCycle)} disabled={!canWrite || busy}>
         {PAYOUT_CYCLES.map((value) => <option value={value} key={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}
       </select></label>
-      <label className="finance-toggle"><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} disabled={!canWrite || busy} /> Automatic payouts</label>
+      <label className="finance-toggle"><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} disabled={!canWrite || busy} /> Payout workflow enabled</label>
       {canWrite && <button className="btn btn-outline" type="submit" disabled={busy}><ShieldCheck size={15} /> {busy ? "Saving…" : "Save cycle"}</button>}
     </form>
     <div className="finance-row"><span>Next closed window <small>{windowLabel} · {preview?.window.cycle ?? settings.cycle}</small></span><strong>{preview ? money(preview.totals.netPaise) : "—"}</strong></div>
     <div className="finance-row"><span>Eligible settlements <small>{preview ? `${preview.totals.lineCount} lines · checksum ${preview.checksum}` : "No preview"}</small></span><strong>{preview?.available ? "Priced" : preview?.overflow ? "Too large" : "Unavailable"}</strong></div>
     <div className="info-box">{data.notice}</div>
-    {!!preview?.exclusions.length && <div className="info-box">{preview.exclusions.length} settlements in the window were excluded from this preview and will not be paid in this batch.</div>}
+    {!!preview?.exclusions.length && <div className="info-box">{preview.exclusions.length} settlements in the window were excluded from this preview and will not be included in this payout intent.</div>}
     <div className="finance-actions">
       <button className="btn btn-outline" disabled={busy} onClick={onRefresh}><RefreshCw size={15} /> Refresh preview</button>
       {canWrite && settings.enabled && preview?.available && <button className="btn btn-primary" disabled={busy} onClick={onFreeze}><CreditCard size={15} /> {busy ? "Freezing…" : "Freeze batch"}</button>}
@@ -130,7 +130,7 @@ export function PayoutAutomationPanel({ data, batch, canWrite, busy, confirming,
       <div className="info-box">{batch.notice}</div>
       {batch.status === "PREVIEW" && canWrite && !confirming && <div className="finance-actions"><button className="btn btn-primary" disabled={busy} onClick={() => onConfirmChange(true)}><ShieldCheck size={15} /> Approve snapshot…</button></div>}
       {batch.status === "PREVIEW" && canWrite && confirming && <div className="approval-banner"><Info size={18} /><div><strong>Approve this exact snapshot?</strong><span>Marketplace will reprice {batch.lineCount} settlements and queue an intent for checksum {batch.checksum}. No bank transfer or UTR is created here.</span></div><button disabled={busy} onClick={() => onApprove(batch)}>{busy ? "Approving…" : "Confirm approval"}</button><button disabled={busy} onClick={() => onConfirmChange(false)}>Cancel</button></div>}
-      {batch.status === "APPROVED" && <div className="info-box"><CheckCircle2 size={15} /> Approved and queued in Marketplace. Use “Sync from Marketplace” to mirror it in the ledger below.</div>}
+      {batch.status === "APPROVED" && <div className="info-box"><CheckCircle2 size={15} /> Approval intent recorded in Marketplace. Use “Sync from Marketplace” to mirror it in the ledger below.</div>}
     </div>}
     <div className="info-box">Approval is a human gate, not a transfer. A real payout rail, tax sign-off and UTR reconciliation are still required before money moves.</div>
   </section>;

@@ -33,7 +33,7 @@ try {
 
 const pool = new Pool({
   connectionString: dbUrl,
-  ssl: isLocal ? false : { rejectUnauthorized: false }
+  ssl: isLocal ? false : { rejectUnauthorized: true }
 });
 
 async function migrate() {

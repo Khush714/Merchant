@@ -5,7 +5,7 @@ import { validateDocumentFile } from "@/lib/compliance-validation";
 import {
   deleteDocumentObject, documentStorageConfigured, encryptDocument, newStorageKey, uploadDocumentObject,
 } from "@/lib/document-storage";
-import { ApiError, BODY_LIMITS, rateLimit, recordAudit, requireBusiness, sameOrigin } from "@/lib/server";
+import { ApiError, BODY_LIMITS, rateLimit, readBodyBytes, recordAudit, requireBusiness, sameOrigin } from "@/lib/server";
 
 export const dynamic = "force-dynamic";
 
@@ -24,12 +24,18 @@ export async function POST(request: NextRequest) {
     await rateLimit(request, "compliance-document-upload", 8);
     const { business, user } = await requireBusiness("compliance.write");
     if (!documentStorageConfigured()) throw new ApiError("Private document storage is not configured.", 503);
-    const declared = Number(request.headers.get("content-length") ?? "");
-    if (Number.isFinite(declared) && declared > BODY_LIMITS.complianceDocument + 64 * 1024) {
-      throw new ApiError("Request body is too large.", 413);
-    }
+    // formData() buffers before validation, so cap the multipart stream first.
+    const maxBytes = BODY_LIMITS.complianceDocument + 64 * 1024;
+    const raw = await readBodyBytes(request, maxBytes);
     let form: FormData;
-    try { form = await request.formData(); } catch { throw new ApiError("Send the document as multipart form data.", 400); }
+    try {
+      const bounded = new Request(request.url, {
+        method: "POST",
+        headers: { "content-type": request.headers.get("content-type") ?? "" },
+        body: new Uint8Array(raw),
+      });
+      form = await bounded.formData();
+    } catch { throw new ApiError("Send the document as multipart form data.", 400); }
     const file = form.get("file");
     if (!(file instanceof File)) throw new ApiError("Choose a document to upload.", 400);
     const kind = form.get("kind");

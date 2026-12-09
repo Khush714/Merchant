@@ -2,10 +2,11 @@ import "server-only";
 
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { customerNotifications, orders } from "@/db/schema";
+import { businesses, customerNotifications, orders } from "@/db/schema";
 import {
-  notificationCopy, notificationDedupeKey, type CustomerNotificationKind,
+  notificationCopy, notificationDedupeKey, orderStatusNotificationDetail, type CustomerNotificationKind,
 } from "@/lib/customer-notification-copy";
+import { sendOrderStatusEmail } from "@/lib/email";
 import { logError } from "@/lib/telemetry";
 import { isUuid } from "./validation/primitives.ts";
 
@@ -24,21 +25,41 @@ export async function recordOrderNotification(input: {
   if (!isUuid(orderId)) return;
   try {
     const [order] = await db.select({
-      id: orders.id, businessId: orders.businessId, inboxHash: orders.customerInboxHash,
-    }).from(orders).where(eq(orders.id, orderId)).limit(1);
-    if (!order?.inboxHash) return;
+      id: orders.id,
+      orderNumber: orders.orderNumber,
+      businessId: orders.businessId,
+      businessName: businesses.name,
+      inboxHash: orders.customerInboxHash,
+      customerEmail: orders.customerEmail,
+    }).from(orders)
+      .innerJoin(businesses, eq(orders.businessId, businesses.id))
+      .where(eq(orders.id, orderId)).limit(1);
+    if (!order) return;
     const copy = notificationCopy(kind, detail);
-    await db.insert(customerNotifications).values({
-      businessId: order.businessId,
-      orderId: order.id,
-      inboxHash: order.inboxHash,
-      kind,
-      title: copy.title,
-      body: copy.body,
-      dedupeKey: notificationDedupeKey(order.id, kind, detail),
-    }).onConflictDoNothing();
+    if (order.inboxHash) {
+      await db.insert(customerNotifications).values({
+        businessId: order.businessId,
+        orderId: order.id,
+        inboxHash: order.inboxHash,
+        kind,
+        title: copy.title,
+        body: copy.body,
+        dedupeKey: notificationDedupeKey(order.id, kind, detail),
+      }).onConflictDoNothing();
+    }
+    if (order.customerEmail) {
+      await sendOrderStatusEmail({
+        to: order.customerEmail,
+        orderNumber: order.orderNumber,
+        businessName: order.businessName,
+        title: copy.title,
+        body: copy.body,
+      }).catch((error) => logError("customer_notification.email_failed", error, { orderId, kind, detail }));
+    }
   } catch (error) {
-    logError("customer_notification.record_failed", error, { orderId, kind });
+    // Include the copy detail so a signed auto-resolution replay can recreate the
+    // exact dedupe key instead of inserting a generic "default" notification.
+    logError("customer_notification.record_failed", error, { orderId, kind, detail });
   }
 }
 
@@ -49,7 +70,11 @@ export async function notifyOrderState(orderId: string, state: {
   paymentStatus?: string;
 }): Promise<void> {
   const writes: Promise<void>[] = [];
-  if (state.status) writes.push(recordOrderNotification({ orderId, kind: "order_status", detail: state.status }));
+  // A legacy out_for_delivery status is not a verified pickup. The delivery fact,
+  // when present, publishes the accurate copy; otherwise say nothing rather than
+  // inventing an "on the way" claim from the status alone.
+  const statusDetail = orderStatusNotificationDetail(state.status);
+  if (statusDetail) writes.push(recordOrderNotification({ orderId, kind: "order_status", detail: statusDetail }));
   if (state.deliveryState && state.deliveryState !== "NOT_STARTED") {
     writes.push(recordOrderNotification({ orderId, kind: "delivery", detail: state.deliveryState }));
   }

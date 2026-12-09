@@ -36,7 +36,7 @@ export async function GET(request: NextRequest) {
     if (type === "revenue") {
       const revenue = await loadRevenueSummary(business.id, range);
       const rows = [
-        ["Period", "From", "To", "Gross sales (INR)", "Net paid (INR)", "Completed orders", "Paid settlements", "Currency"],
+        ["Period", "From", "To", "Gross sales (INR)", "Net settled (INR)", "Completed orders", "Provider-confirmed settlements", "Currency"],
         [range.from && range.to ? "Custom range" : "All time", revenue.from ?? "", revenue.to ?? "",
           paiseDecimal(revenue.grossSales), paiseDecimal(revenue.netPaid), revenue.completedOrders,
           revenue.paidSettlements, revenue.currency],

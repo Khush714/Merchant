@@ -5,12 +5,13 @@ import { isIP } from "node:net";
 import { promisify } from "node:util";
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
-import { and, asc, desc, eq, lt, notInArray } from "drizzle-orm";
+import { and, asc, desc, eq, lt, notInArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { auditLogs, businesses, sessions, staffMembers, users } from "@/db/schema";
 import { can, isStaffRole, type AppRole, type Permission } from "@/lib/roles";
 import { isWithinBusinessHours } from "@/lib/service-config";
 import { logError, registerLogContextProvider, sanitizeMessage, warn } from "@/lib/telemetry";
+import { cacheGet, cacheSet, cacheDelete, merchantCacheKey } from "@/lib/cache";
 
 const scrypt = promisify(scryptCallback);
 const COOKIE = "savour_session";
@@ -28,9 +29,12 @@ export const BODY_LIMITS = {
   marketplace: 128 * 1024,
   marketplaceLink: 8 * 1024,
   feedback: 4 * 1024,
+  referral: 4 * 1024,
+  loyalty: 8 * 1024,
   offers: 16 * 1024,
   staff: 4 * 1024,
   providerEvent: 8 * 1024,
+  autoResolve: 8 * 1024,
   compliance: 16 * 1024,
   complianceDocument: 12 * 1024 * 1024,
 } as const;
@@ -94,6 +98,12 @@ const resolveSession = cache(async (): Promise<SessionRecord | null> => {
   const token = (await cookies()).get(COOKIE)?.value;
   if (!token) return null;
   const tokenHash = sha256(token);
+
+  // Try cached session first (short TTL for cross-request reuse)
+  const sessionCacheKey = `session:${tokenHash}`;
+  const cached = await cacheGet<SessionRecord>(sessionCacheKey, { memoryTtlSeconds: 5 });
+  if (cached) return cached;
+
   const now = new Date();
   const [result] = await db.select({
     id: users.id,
@@ -115,11 +125,13 @@ const resolveSession = cache(async (): Promise<SessionRecord | null> => {
     const expiresAt = new Date(Math.min(now.getTime() + SESSION_IDLE_SECONDS * 1000, absoluteExpiry));
     await db.update(sessions).set({ expiresAt }).where(eq(sessions.tokenHash, tokenHash));
   }
-  return {
+  const sessionRecord: SessionRecord = {
     tokenHash,
     activeBusinessId: result.activeBusinessId,
     user: { id: result.id, email: result.email, emailVerified: result.emailVerifiedAt !== null },
   };
+  await cacheSet(sessionCacheKey, sessionRecord, { ttlSeconds: 5, shared: true }).catch(() => {});
+  return sessionRecord;
 });
 
 export async function currentUser() {
@@ -129,9 +141,19 @@ export async function currentUser() {
 export class ApiError extends Error { constructor(message: string, public status = 400, public code?: string) { super(message); } }
 /** Marks session-expiry 401s so clients can distinguish them from upstream 401s (e.g. a revoked Marketplace token). */
 export const AUTH_REQUIRED_HEADER = "x-savour-auth-required";
-/** Opt-in only: without Resend configured, gating would lock out accounts that cannot receive the link. */
+/**
+ * Verification is required in production whenever email delivery is configured,
+ * so an unverified account cannot use the workspace if it can actually verify.
+ * An explicit `REQUIRE_EMAIL_VERIFICATION=false` remains an operator escape
+ * hatch for local/controlled environments; without Resend the gate stays off
+ * by default so accounts are not locked out of a link they cannot receive.
+ */
 export function verificationRequired() {
-  return (process.env.REQUIRE_EMAIL_VERIFICATION ?? "").trim().toLowerCase() === "true";
+  const raw = (process.env.REQUIRE_EMAIL_VERIFICATION ?? "").trim().toLowerCase();
+  if (raw === "true") return true;
+  if (raw === "false") return false;
+  const emailConfigured = Boolean((process.env.RESEND_API_KEY ?? "").trim() && (process.env.EMAIL_FROM ?? "").trim());
+  return process.env.NODE_ENV === "production" && emailConfigured;
 }
 export async function requireUser({ allowUnverified = false }: { allowUnverified?: boolean } = {}) {
   const user = await currentUser();
@@ -172,6 +194,46 @@ export async function businessForUser(userId: string, preferredBusinessId?: stri
   return (preferredBusinessId && available.find((entry) => entry.business.id === preferredBusinessId)) || available[0];
 }
 
+/**
+ * Optimized single-query version of businessForUser for requireBusiness.
+ * Fetches the business and role in one query using the session's activeBusinessId.
+ */
+async function businessForUserOptimized(userId: string, activeBusinessId: string | null): Promise<BusinessAccess | null> {
+  // First try the active business from the session
+  if (activeBusinessId) {
+    const [owned] = await db.select({ business: businesses, role: sql<AppRole>`'owner'` })
+      .from(businesses)
+      .where(and(eq(businesses.id, activeBusinessId), eq(businesses.ownerId, userId)))
+      .limit(1);
+    if (owned) return { business: owned.business, role: owned.role };
+
+    const [staff] = await db.select({ business: businesses, role: staffMembers.role })
+      .from(staffMembers)
+      .innerJoin(businesses, eq(staffMembers.businessId, businesses.id))
+      .where(and(eq(staffMembers.userId, userId), eq(staffMembers.businessId, activeBusinessId), eq(staffMembers.status, "active")))
+      .limit(1);
+    if (staff) return { business: staff.business, role: isStaffRole(staff.role) ? staff.role : "server" };
+  }
+
+  // Fallback: get first available business (owner or staff)
+  const [ownedFirst] = await db.select({ business: businesses, role: sql<AppRole>`'owner'` })
+    .from(businesses)
+    .where(eq(businesses.ownerId, userId))
+    .orderBy(asc(businesses.createdAt))
+    .limit(1);
+  if (ownedFirst) return { business: ownedFirst.business, role: ownedFirst.role };
+
+  const [staffFirst] = await db.select({ business: businesses, role: staffMembers.role })
+    .from(staffMembers)
+    .innerJoin(businesses, eq(staffMembers.businessId, businesses.id))
+    .where(and(eq(staffMembers.userId, userId), eq(staffMembers.status, "active")))
+    .orderBy(asc(businesses.createdAt))
+    .limit(1);
+  if (staffFirst) return { business: staffFirst.business, role: isStaffRole(staffFirst.role) ? staffFirst.role : "server" };
+
+  return null;
+}
+
 /** Browser-scoped outlet selection. Never derived from a client-supplied id on ordinary requests. */
 export async function sessionContext() {
   const session = await resolveSession();
@@ -183,6 +245,7 @@ export async function setActiveBusinessForSession(businessId: string) {
   const session = await resolveSession();
   if (!session) throw new ApiError("Please sign in to continue.", 401, "AUTH_REQUIRED");
   await db.update(sessions).set({ activeBusinessId: businessId }).where(eq(sessions.tokenHash, session.tokenHash));
+  await cacheDelete(`session:${session.tokenHash}`, { shared: true }).catch(() => {});
 }
 
 export async function requireBusiness(permission?: Permission) {
@@ -191,7 +254,7 @@ export async function requireBusiness(permission?: Permission) {
   if (verificationRequired() && !session.user.emailVerified) {
     throw new ApiError("Verify your email before continuing.", 403);
   }
-  const found = await businessForUser(session.user.id, session.activeBusinessId);
+  const found = await businessForUserOptimized(session.user.id, session.activeBusinessId);
   if (!found) throw new ApiError("Finish setting up your business first.", 404);
   if (permission && !can(found.role, permission)) {
     await recordAudit({ event: "staff.permission_denied", outcome: "denied", userId: session.user.id, businessId: found.business.id, detail: { permission, role: found.role } });
@@ -202,7 +265,13 @@ export async function requireBusiness(permission?: Permission) {
 export function sameOrigin(request: NextRequest) {
   requestContext(request);
   const origin = request.headers.get("origin");
-  if (!origin) return;
+  if (!origin) {
+    // Browsers send Origin on unsafe requests, but a forged fetch can omit it.
+    // Sec-Fetch-Site is browser-controlled and closes that gap for modern
+    // browsers without breaking non-browser clients and health probes.
+    if (request.headers.get("sec-fetch-site") === "cross-site") throw new ApiError("Invalid request origin.", 403);
+    return;
+  }
   let originUrl: URL;
   try { originUrl = new URL(origin); } catch { throw new ApiError("Invalid request origin.", 403); }
   const canonical = (process.env.APP_ORIGIN ?? "").trim();
@@ -365,6 +434,22 @@ async function sharedRateLimit(key: string, windowMs: number) {
   }
   return count;
 }
+/** Lightweight probe used by the auto-resolver; it never consumes a rate-limit token. */
+export async function checkSharedRateLimitStore(): Promise<boolean> {
+  if (!SHARED_RATE_LIMIT) return false;
+  try {
+    const response = await fetch(UPSTASH_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${UPSTASH_TOKEN}`, "Content-Type": "application/json", "Cache-Control": "no-store" },
+      body: JSON.stringify(["PING"]),
+      cache: "no-store",
+      signal: AbortSignal.timeout(3000),
+    });
+    const payload = (await response.json().catch(() => null)) as { result?: unknown; error?: string } | null;
+    return response.ok && !payload?.error && payload?.result === "PONG";
+  } catch { return false; }
+}
+
 export async function rateLimit(request: NextRequest, bucket: string, max = 30, windowMs = 60_000) {
   requestContext(request);
   const key = `savour:rate:${bucket}:${sha256(clientIp(request))}`;
@@ -389,10 +474,12 @@ export async function rateLimit(request: NextRequest, bucket: string, max = 30, 
     throw new ApiError("Too many requests. Please try again shortly.", 429);
   }
 }
-export async function readJson<T = Record<string, any>>(request: NextRequest, maxBytes = 64 * 1024): Promise<T> {
-  requestContext(request);
-  const contentType = request.headers.get("content-type");
-  if (contentType && !/^application\/json(?:\s*;|$)/i.test(contentType)) throw new ApiError("Send the request body as JSON.", 415);
+/**
+ * Read a request body with a real byte cap. `Content-Length` is advisory, so
+ * every route that accepts an unbounded stream (JSON, multipart, webhooks)
+ * must use this helper before parsing rather than after buffering.
+ */
+export async function readBodyBytes(request: NextRequest, maxBytes: number): Promise<Buffer> {
   const declared = Number(request.headers.get("content-length") ?? "");
   if (Number.isFinite(declared) && declared > maxBytes) throw new ApiError("Request body is too large.", 413);
   if (!request.body) throw new ApiError("Request body is required.", 400);
@@ -413,7 +500,13 @@ export async function readJson<T = Record<string, any>>(request: NextRequest, ma
   } finally {
     try { reader.releaseLock(); } catch { /* The stream may already be cancelled. */ }
   }
-  const text = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString("utf8");
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
+}
+export async function readJson<T = Record<string, any>>(request: NextRequest, maxBytes = 64 * 1024): Promise<T> {
+  requestContext(request);
+  const contentType = request.headers.get("content-type");
+  if (contentType && !/^application\/json(?:\s*;|$)/i.test(contentType)) throw new ApiError("Send the request body as JSON.", 415);
+  const text = (await readBodyBytes(request, maxBytes)).toString("utf8");
   if (!text.trim()) throw new ApiError("Request body is required.", 400);
   try { return JSON.parse(text) as T; }
   catch { throw new ApiError("Invalid JSON request body.", 400); }

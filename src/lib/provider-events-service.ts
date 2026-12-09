@@ -3,12 +3,14 @@ import "server-only";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { deliveryEvents, orderEvents, orders, paymentAttempts, providerEvents } from "@/db/schema";
-import { notifyOrderState } from "@/lib/customer-notifications";
+import { notifyOrderState, recordOrderNotification } from "@/lib/customer-notifications";
 import { isUniqueViolation } from "@/lib/db-errors";
+import { creditLoyaltyCompletion } from "@/lib/loyalty-service";
 import { nextProviderDeliveryState } from "@/lib/delivery-workflow.ts";
 import { mapLocalDelivery } from "@/lib/local-order";
 import { getMarketplaceLink } from "@/lib/marketplace-bridge";
 import { nextPaymentState, normalizeFailure, verifyPaymentAmount, type PaymentState } from "@/lib/payment-state";
+import { settleReferralForOrder } from "@/lib/referral-service";
 import { recordProviderRefund } from "@/lib/refunds";
 import {
   type CourierEventType, type ParsedProviderEvent, type PaymentEventType,
@@ -32,6 +34,7 @@ export type ProviderEventResult = {
   courierStatus: string;
   deliveryState: string;
   paymentStatus: string;
+  loyaltyEarned: number;
 };
 
 /** Apply a verified provider event in one transaction. Retrying the same event id is a no-op. */
@@ -50,6 +53,7 @@ export async function applyProviderEvent(request: NextRequest, event: ParsedProv
     const base = {
       orderId: current.id, status: current.status, courierStatus: current.courierStatus,
       deliveryState: mapLocalDelivery(current).state, paymentStatus: current.paymentStatus,
+      loyaltyEarned: 0,
     };
     const [latestReceived] = await tx.select({ occurredAt: providerEvents.occurredAt }).from(providerEvents).where(and(
       eq(providerEvents.orderId, current.id), eq(providerEvents.provider, event.provider),
@@ -118,9 +122,13 @@ export async function applyProviderEvent(request: NextRequest, event: ParsedProv
         orderId: current.id, fromStatus: current.status, toStatus: nextStatus,
         reason: `Verified provider event: ${type.replaceAll("_", " ")}`,
       });
+      if (nextStatus === "completed") await settleReferralForOrder(tx, current.id, "completed");
+      const loyaltyEarned = nextStatus === "completed"
+        ? await creditLoyaltyCompletion(tx, updated) : 0;
       return {
         outcome: "applied", reason: "", orderId: current.id, status: updated.status,
         courierStatus: updated.courierStatus, deliveryState: nextState, paymentStatus: current.paymentStatus,
+        loyaltyEarned,
       };
     }
 
@@ -186,7 +194,7 @@ export async function applyProviderEvent(request: NextRequest, event: ParsedProv
       orderId: current.id, fromStatus: current.status, toStatus: current.status,
       reason: `Payment ${type} via webhook`,
     });
-    return { outcome: "applied", reason: "", orderId: current.id, status: current.status, courierStatus: current.courierStatus, deliveryState: base.deliveryState, paymentStatus: updated.paymentStatus };
+    return { outcome: "applied", reason: "", orderId: current.id, status: current.status, courierStatus: current.courierStatus, deliveryState: base.deliveryState, paymentStatus: updated.paymentStatus, loyaltyEarned: 0 };
   });
 
   if (result.outcome === "applied") {
@@ -195,6 +203,9 @@ export async function applyProviderEvent(request: NextRequest, event: ParsedProv
       deliveryState: result.deliveryState,
       paymentStatus: result.paymentStatus,
     });
+    if (result.loyaltyEarned > 0) {
+      await recordOrderNotification({ orderId: result.orderId, kind: "loyalty_earned" });
+    }
   }
 
   await recordAudit({

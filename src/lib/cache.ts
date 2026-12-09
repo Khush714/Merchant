@@ -91,7 +91,7 @@ export type CacheOptions = {
   shared?: boolean;
 };
 
-export async function cacheGet<T>(key: string, options?: { shared?: boolean }): Promise<T | null> {
+export async function cacheGet<T>(key: string, options?: { shared?: boolean; memoryTtlSeconds?: number }): Promise<T | null> {
   sweepMem();
   const shared = options?.shared !== false;
   const local = memGet<T>(key);
@@ -110,8 +110,10 @@ export async function cacheGet<T>(key: string, options?: { shared?: boolean }): 
       return null;
     }
     const parsed = JSON.parse(raw) as T;
-    // Populate local memory with a short TTL to avoid hot shared reads; cap at remaining TTL unknown, so use small window.
-    memSet(key, parsed, Math.min(30, 30));
+    // Populate local memory with a short TTL to avoid hot shared reads. The
+    // shared TTL is unknown here, so callers with short-lived keys (change
+    // signals) cap the local window themselves.
+    memSet(key, parsed, Math.min(options?.memoryTtlSeconds ?? 30, 30));
     observe("hit", { key: namespace(key), layer: "shared" });
     return parsed;
   } catch (error) {

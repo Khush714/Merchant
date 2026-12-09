@@ -1,6 +1,9 @@
 {
   "name": "nextjs-postgresql-template",
   "private": true,
+  "engines": {
+    "node": ">=22 <23"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -9,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test:settlements": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/settlement-payload-test.mjs",
     "test:provider-events": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/provider-event-test.mjs",
+    "test:auto-resolve": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/auto-resolve-test.mjs",
     "test:payment-state": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/payment-state-test.mjs",
     "test:fee-math": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/fee-math-test.mjs",
     "test:reconciliation": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/reconciliation-test.mjs",
@@ -31,19 +35,27 @@
     "test:service": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/service-config-test.mjs",
     "test:analytics": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/analytics-test.mjs",
     "test:supabase": "node scripts/supabase-parity-test.mjs",
+    "test:schema-version": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/schema-version-test.mjs",
+    "test:migration-semantic": "node scripts/migration-semantic-test.mjs",
     "test:customer-notifications": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/customer-notification-test.mjs",
+    "test:referral": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/referral-test.mjs",
+    "test:loyalty": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/loyalty-test.mjs",
     "test:order-query": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/order-query-test.mjs",
+    "test:realtime": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/realtime-signal-test.mjs",
     "test:compliance": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/compliance-validation-test.mjs",
     "audit:prune": "node scripts/prune-audit-logs.mjs",
     "test:delivery-workflow": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/delivery-workflow-test.mjs",
+    "test:rapido-handoff": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/rapido-handoff-test.mjs",
+    "test:savour-rider": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/savour-rider-test.mjs",
     "test:cache": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/cache-test.mjs",
+    "test:factual-copy": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/factual-copy-test.mjs",
     "test:module": "node --experimental-transform-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=EXPERIMENTAL_TRANSFORM_TYPES --import ./scripts/test-loader.mjs",
     "test:auth-security": "npm run test:module -- scripts/auth-security-test.mjs",
     "test:payment-gateway": "npm run test:module -- scripts/payment-gateway-test.mjs",
     "test:offer-pricing": "npm run test:module -- scripts/offer-pricing-test.mjs",
     "test:permission-boundary": "npm run test:module -- scripts/permission-boundary-test.mjs",
     "test:request-boundary": "npm run test:module -- scripts/request-boundary-test.mjs",
-    "test": "npm run test:settlements && npm run test:provider-events && npm run test:payment-state && npm run test:fee-math && npm run test:reconciliation && npm run test:payment-provider && npm run test:payout-payload && npm run test:payout-automation && npm run test:urls && npm run test:config && npm run test:auth-security && npm run test:payment-gateway && npm run test:offer-pricing && npm run test:permission-boundary && npm run test:request-boundary && node scripts/integration-test.mjs && npm run test:settlement-sync && npm run test:paired-flow && npm run test:revenue && npm run test:csv && npm run test:closure && npm run test:reviews && npm run test:items && npm run test:modifiers && npm run test:roles && npm run test:service && npm run test:analytics && npm run test:supabase && npm run test:customer-notifications && npm run test:order-query && npm run test:compliance && npm run test:delivery-workflow && npm run test:cache"
+    "test": "npm run test:settlements && npm run test:provider-events && npm run test:auto-resolve && npm run test:payment-state && npm run test:fee-math && npm run test:reconciliation && npm run test:payment-provider && npm run test:payout-payload && npm run test:payout-automation && npm run test:urls && npm run test:config && npm run test:auth-security && npm run test:payment-gateway && npm run test:offer-pricing && npm run test:permission-boundary && npm run test:request-boundary && node scripts/integration-test.mjs && npm run test:settlement-sync && npm run test:paired-flow && npm run test:revenue && npm run test:csv && npm run test:closure && npm run test:reviews && npm run test:items && npm run test:modifiers && npm run test:roles && npm run test:service && npm run test:analytics && npm run test:referral && npm run test:loyalty && npm run test:supabase && npm run test:schema-version && npm run test:customer-notifications && npm run test:order-query && npm run test:realtime && npm run test:compliance && npm run test:delivery-workflow && npm run test:rapido-handoff && npm run test:savour-rider && npm run test:factual-copy && npm run test:cache"
   },
   "dependencies": {
     "baseline-browser-mapping": "^2.11.39",
@@ -58,15 +70,16 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "4.3.5",
-    "@typescript/native": "npm:typescript@^7.0.2",
     "@types/node": "26.6.6",
     "@types/pg": "8.23.1",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
+    "@typescript/native": "npm:typescript@^7.0.2",
     "drizzle-kit": "0.31.11",
     "eslint": "10.15.0",
     "eslint-config-next": "16.4.6",
     "postcss": "8.5.33",
+    "server-only": "^0.0.1",
     "tailwindcss": "4.3.5",
     "typescript": "npm:@typescript/typescript6@^6.0.3"
   }

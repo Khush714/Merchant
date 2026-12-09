@@ -2,8 +2,15 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "git": {
     "deploymentEnabled": {
-      "main": false,
-      "master": false
+      "main": true,
+      "master": true,
+      "prod/merchant-integration": true
     }
-  }
+  },
+  "crons": [
+    {
+      "path": "/api/cron/auto-resolve",
+      "schedule": "* * * * *"
+    }
+  ]
 }

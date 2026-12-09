@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { after } from "next/server";
 import { cancelOrder } from "@/lib/order-cancellation";
 import { ApiError, fail, rateLimit, readJson, recordAudit, requireBusiness, sameOrigin } from "@/lib/server";
 import { isUuid } from "@/lib/validation/primitives";
@@ -22,7 +23,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       reason: body.reason, refundPaise: body.refundPaise,
       idempotencyKey: body.idempotencyKey, fulfilmentChannel: body.fulfilmentChannel,
     });
-    await recordAudit({ request, event: "order.cancel", outcome: "success", businessId: business.id, detail: { orderId: id, status: result.status, refundRequested: result.refundRequested } });
+    after(async () => {
+      await recordAudit({ request, event: "order.cancel", outcome: "success", businessId: business.id, detail: { orderId: id, status: result.status, refundRequested: result.refundRequested } });
+    });
     return NextResponse.json(result);
   } catch (error) { return fail(error, request); }
 }

@@ -39,6 +39,12 @@ const PAIRS = [
   ["0021_local_delivery_workflow", "20261128000000_local_delivery_workflow"],
   ["0022_customer_notifications", "20261129000000_customer_notifications"],
   ["0023_query_indexes", "20261130000000_query_indexes"],
+  ["0024_schema_status", "20261201000000_schema_status"],
+  ["0025_auto_resolution", "20261202000000_auto_resolution"],
+  ["0026_loyalty", "20261203000000_loyalty"],
+  ["0026_referral_engine", "20261203000000_referral_engine"],
+  ["0027_marketplace_customer_auth", "20261204000000_marketplace_customer_auth"],
+  ["0028_savour_rider_delivery", "20261204100000_savour_rider_delivery"],
 ];
 
 // Supabase only: a superseded OAuth experiment that the next bridge migration drops.
@@ -105,6 +111,26 @@ assert.equal(
   readFileSync(join(drizzleDir, "0017_supabase_rls.sql"), "utf8"),
   readFileSync(join(supabaseDir, "20261124000000_supabase_rls.sql"), "utf8"),
   "the RLS hardening migration must be identical on both paths",
+);
+assert.equal(
+  readFileSync(join(drizzleDir, "0024_schema_status.sql"), "utf8"),
+  readFileSync(join(supabaseDir, "20261201000000_schema_status.sql"), "utf8"),
+  "the schema status migration must be identical on both paths",
+);
+assert.equal(
+  readFileSync(join(drizzleDir, "0025_auto_resolution.sql"), "utf8"),
+  readFileSync(join(supabaseDir, "20261202000000_auto_resolution.sql"), "utf8"),
+  "the auto-resolution migration must be identical on both paths",
+);
+assert.equal(
+  readFileSync(join(drizzleDir, "0026_referral_engine.sql"), "utf8"),
+  readFileSync(join(supabaseDir, "20261203000000_referral_engine.sql"), "utf8"),
+  "the referral-engine migration must be identical on both paths",
+);
+assert.equal(
+  readFileSync(join(drizzleDir, "0026_loyalty.sql"), "utf8"),
+  readFileSync(join(supabaseDir, "20261203000000_loyalty.sql"), "utf8"),
+  "the loyalty migration must be identical on both paths",
 );
 
 console.log("PASS: supabase and drizzle migrations stay in sync");

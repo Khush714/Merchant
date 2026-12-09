@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, prod/merchant-integration]
+    branches: [main, master, prod/merchant-integration]
   pull_request:
 
 concurrency:
@@ -38,6 +38,10 @@ jobs:
       MERCHANT_APP_INTEGRATION_SECRET: ci-only-integration-secret-0123456789
       MERCHANT_APP_TOKEN_ENCRYPTION_KEY: ci-only-integration-encryption-key-0123456789
       MARKETPLACE_ADMIN_TOKEN: ci-only-admin-token-0123456789
+      AUTO_RESOLVE_ENABLED: "true"
+      AUTO_RESOLVE_WEBHOOK_SECRET: ci-only-auto-resolve-secret-0123456789
+      CRON_SECRET: ci-only-cron-secret-0123456789abcdef
+      REQUIRE_EMAIL_VERIFICATION: "false"
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -76,8 +80,14 @@ jobs:
       - name: Check Supabase/Drizzle migration parity
         run: npm run test:supabase
 
+      - name: Check schema status version
+        run: npm run test:schema-version
+
       - name: Order tab query/cache checks
         run: npm run test:order-query
+
+      - name: Link status checks
+        run: npm run test:link-status
 
       - name: Apply schema migrations
         run: |
@@ -86,11 +96,14 @@ jobs:
             psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f "$file"
           done
 
+      - name: Compare final schemas from both migration histories
+        run: npm run test:migration-semantic
+
       - name: Integration test
         run: |
           nohup npm start > server.log 2>&1 &
           for attempt in {1..30}; do
-            if curl -fsS http://127.0.0.1:3000/api/health > /dev/null; then
+            if curl -fsS http://127.0.0.1:3000/api/health/ready > /dev/null; then
               break
             fi
             if [ "$attempt" -eq 30 ]; then
@@ -102,12 +115,30 @@ jobs:
           done
           npm test
 
+      - name: Email verification gate test
+        run: |
+          REQUIRE_EMAIL_VERIFICATION=true nohup npm start -- -p 3001 > verification-server.log 2>&1 &
+          for attempt in {1..30}; do
+            if curl -fsS http://127.0.0.1:3001/api/health/ready > /dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then
+              echo "Verification-gated server did not become healthy."
+              cat verification-server.log
+              exit 1
+            fi
+            sleep 2
+          done
+          TEST_BASE_URL=http://127.0.0.1:3001 REQUIRE_EMAIL_VERIFICATION=true npm run test:verification-gate
+
       - name: Upload server log
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: server-log
-          path: server.log
+          path: |
+            server.log
+            verification-server.log
           if-no-files-found: ignore
 
       - name: Audit production dependencies

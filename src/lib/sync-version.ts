@@ -35,3 +35,9 @@ export function workspaceSyncVersion(snapshot: WorkspaceSyncSnapshot): Workspace
     feedback: [token(snapshot.latestFeedback), token(snapshot.latestReply)].join("|"),
   };
 }
+
+/** The browser and the stream only care whether the two versions differ. */
+export function signalChanged(a: WorkspaceSyncVersion | null, b: WorkspaceSyncVersion | null): boolean {
+  if (!a || !b) return a !== b;
+  return a.orders !== b.orders || a.feedback !== b.feedback;
+}

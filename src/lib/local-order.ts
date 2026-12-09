@@ -1,10 +1,12 @@
 import "server-only";
 
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { deliveryEvents, orderEvents, orderItems, orders, type orders as ordersTable } from "@/db/schema";
-import { notifyOrderState } from "@/lib/customer-notifications";
+import { businesses, deliveryEvents, orderEvents, orderItems, orders, type orders as ordersTable } from "@/db/schema";
+import { notifyOrderState, recordOrderNotification } from "@/lib/customer-notifications";
 import { isUniqueViolation } from "@/lib/db-errors";
+import { creditLoyaltyCompletion } from "@/lib/loyalty-service";
+import { settleReferralForOrder } from "@/lib/referral-service";
 import { ApiError } from "@/lib/server";
 import {
   actionEventReason, allowedActions, defaultDelivery, isDeliveryAction, isDeliveryState,
@@ -93,6 +95,9 @@ export function mapLocalOrder(row: OrderRow, itemRows: (typeof orderItems.$infer
     fulfilment,
     fulfilmentChannel,
     deliveryAddress: row.deliveryAddress,
+    customerPhone: row.customerPhone ?? undefined,
+    deliveryLatitude: row.deliveryLatitude,
+    deliveryLongitude: row.deliveryLongitude,
     paymentStatus: row.paymentStatus,
     paymentMethod: row.paymentMethod,
     prepMinutes: row.prepMinutes,
@@ -108,6 +113,10 @@ export function mapLocalOrder(row: OrderRow, itemRows: (typeof orderItems.$infer
     offerId: row.offerId,
     offerCode: row.offerCode,
     discount: row.discount,
+    loyaltyPointsSpent: row.loyaltyPointsSpent,
+    loyaltyDiscount: row.loyaltyDiscount,
+    loyaltyPointsEarned: row.loyaltyPointsEarned,
+    customerEmail: row.customerEmail ?? undefined,
     courierStatus: row.courierStatus,
     courierTrackingId: row.courierTrackingId,
     courierUpdatedAt: isoOrNull(row.courierUpdatedAt),
@@ -142,8 +151,8 @@ export type LocalActionInput = {
 };
 
 export type LocalActionResult =
-  | { outcome: "applied" | "duplicate"; applied: boolean; order: Order }
-  | { outcome: "conflict"; applied: false; reason: string; order: Order };
+  | { outcome: "applied" | "duplicate"; applied: boolean; order: Order; loyaltyEarned?: number }
+  | { outcome: "conflict"; applied: false; reason: string; order: Order; loyaltyEarned?: number };
 
 export type LocalActionTxParams = {
   businessId: string;
@@ -186,7 +195,14 @@ export async function applyLocalOrderActionInTx(tx: Transaction, params: LocalAc
   if (!requestedExpected || requestedExpected !== currentExpected) {
     return { outcome: "conflict", applied: false, reason: "This order changed on another device. Refreshing the latest status.", order: await orderDto(tx, current) };
   }
-  if (!allowedActions({ status: current.status as OrderStatus, fulfilment, delivery, fulfilmentChannel: channel }).includes(input.action)) {
+  const advertised = allowedActions({ status: current.status as OrderStatus, fulfilment, delivery, fulfilmentChannel: channel }).includes(input.action);
+  // CANCEL stays valid through preparation even though the card intentionally
+  // stops advertising it once the kitchen is busy. The explicit cancel route
+  // still has to work, and Marketplace applies the same rule.
+  const explicitCancel = input.action === "CANCEL"
+    && ["new", "accepted", "preparing", "ready"].includes(current.status)
+    && !["DELIVERED", "FAILED", "CANCELLED", "UNVERIFIED"].includes(delivery.state);
+  if (!advertised && !explicitCancel) {
     return { outcome: "conflict", applied: false, reason: "That action is no longer available for this order.", order: await orderDto(tx, current) };
   }
   const toStatus = nextKitchenStatus(input.action, current.status, fulfilment);
@@ -234,10 +250,16 @@ export async function applyLocalOrderActionInTx(tx: Transaction, params: LocalAc
     rejectionReason: nextRejectionReason,
     updatedAt: now,
   }).where(eq(orders.id, orderId));
+  await tx.update(businesses).set({ version: sql`${businesses.version} + 1`, updatedAt: now }).where(eq(businesses.id, businessId));
   await tx.insert(orderEvents).values({
     orderId, actorId, fromStatus: current.status, toStatus, reason,
   });
-  return { outcome: "applied", applied: true, order: await orderDto(tx, updated) };
+  // Reward settlement is part of the same order-state transaction. Paired
+  // orders never reach this helper, so their rewards remain Marketplace-owned.
+  const loyaltyEarned = toStatus === "completed" ? await creditLoyaltyCompletion(tx, updated) : 0;
+  if (loyaltyEarned > 0) updated.loyaltyPointsEarned = loyaltyEarned;
+  await settleReferralForOrder(tx, orderId, toStatus);
+  return { outcome: "applied", applied: true, order: await orderDto(tx, updated), loyaltyEarned };
 }
 
 /** Apply an explicit action to an unpaired local order in its own transaction. */
@@ -248,6 +270,9 @@ export async function applyLocalOrderAction(params: Omit<LocalActionTxParams, "c
       status: result.order.status,
       deliveryState: result.order.delivery?.state,
     });
+    if ((result.loyaltyEarned ?? 0) > 0) {
+      await recordOrderNotification({ orderId: params.orderId, kind: "loyalty_earned" });
+    }
   }
   return result;
 }

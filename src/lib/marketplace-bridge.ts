@@ -142,11 +142,40 @@ export async function marketplaceFetch<T = any>(businessId: string, path: string
   return payload as T;
 }
 
+/**
+ * Records on Marketplace that Savour Rider owns this delivery's pickup and
+ * completion. Sent only after Rider accepted the task. Best-effort by design:
+ * the caller keeps the committed order action if this fact write fails.
+ */
+export async function markMarketplaceOrderRiderManaged(input: {
+  businessId: string;
+  orderCode: string;
+  deliveryTaskId?: string;
+}) {
+  const remote = await marketplaceFetch(input.businessId, "/api/integration/merchant/orders/rider", {
+    method: "POST",
+    body: JSON.stringify({
+      orderCode: input.orderCode,
+      ...(input.deliveryTaskId ? { deliveryTaskId: input.deliveryTaskId } : {}),
+    }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  return parseMarketplaceResponse(remote, (payload) => parseRemoteOrderAction(payload, { id: input.orderCode }));
+}
+
 /** One authenticated PATCH for every merchant order action. Auth, timeout and 401 handling stay in marketplaceFetch. */
 export async function marketplaceOrderAction(input: {
   businessId: string;
   payload: ReturnType<typeof import("@/lib/marketplace-payload").serializeOrderAction>;
-  fallback: { id: string; status?: import("@/lib/types").OrderStatus; fulfilment?: "pickup" | "delivery"; fulfilmentChannel?: import("@/lib/delivery-workflow.ts").FulfilmentChannel };
+  fallback: {
+    id: string;
+    status?: import("@/lib/types").OrderStatus;
+    fulfilment?: "pickup" | "delivery";
+    fulfilmentChannel?: import("@/lib/delivery-workflow.ts").FulfilmentChannel;
+    addressText?: string;
+    /** Display-only pass-through; never becomes part of the Marketplace action payload. */
+    customerPhone?: string;
+  };
 }) {
   const remote = await marketplaceFetch(input.businessId, "/api/integration/merchant/orders", {
     method: "PATCH",

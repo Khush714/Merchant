@@ -1,4 +1,4 @@
-import { index, integer, pgTable, serial, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { doublePrecision, index, integer, pgTable, serial, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { businesses } from "./business.ts";
 import { menuItems, offers } from "./catalog.ts";
 import { users } from "./identity.ts";
@@ -13,9 +13,16 @@ export const orders = pgTable("orders", {
   offerId: uuid("offer_id").references(() => offers.id),
   offerCode: text("offer_code").notNull().default(""),
   discount: integer("discount").notNull().default(0),
+  /** Points spent and the resulting paise discount are recalculated by the server at checkout. */
+  loyaltyPointsSpent: integer("loyalty_points_spent").notNull().default(0),
+  loyaltyDiscount: integer("loyalty_discount").notNull().default(0),
+  loyaltyPointsEarned: integer("loyalty_points_earned").notNull().default(0),
   status: text("status").notNull().default("new"),
   fulfilment: text("fulfilment").notNull().default("pickup"),
   deliveryAddress: text("delivery_address").notNull().default(""),
+  customerPhone: text("customer_phone"),
+  deliveryLatitude: doublePrecision("delivery_latitude"),
+  deliveryLongitude: doublePrecision("delivery_longitude"),
   paymentStatus: text("payment_status").notNull().default("unpaid"),
   paymentMethod: text("payment_method").notNull().default("cash"),
   /** Provider-sourced verification from signed webhooks; blank until an event arrives. */
@@ -38,6 +45,10 @@ export const orders = pgTable("orders", {
   merchantRespondedAt: timestamp("merchant_responded_at", { withTimezone: true }),
   /** SHA-256 of the browser's anonymous inbox token; null for paired/legacy orders. */
   customerInboxHash: text("customer_inbox_hash"),
+  /** Verified marketplace customer email, when the customer signed in and opted in to email updates. */
+  customerEmail: text("customer_email"),
+  /** Invite attribution only; the FK to referral_invites is declared in the migration to avoid a schema import cycle. */
+  referralInviteId: uuid("referral_invite_id"),
   idempotencyHash: text("idempotency_hash").notNull(),
   requestHash: text("request_hash").notNull(),
   commission: integer("commission"),
@@ -48,7 +59,9 @@ export const orders = pgTable("orders", {
 }, (table) => [
   index("orders_business_status_idx").on(table.businessId, table.status, table.createdAt),
   index("orders_business_feedback_idx").on(table.businessId, table.feedbackAt),
+  index("orders_business_updated_idx").on(table.businessId, table.updatedAt),
   uniqueIndex("orders_business_idempotency_idx").on(table.businessId, table.idempotencyHash),
+  index("orders_business_referral_idx").on(table.businessId, table.referralInviteId),
 ]);
 
 export const orderItems = pgTable("order_items", {

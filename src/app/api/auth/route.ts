@@ -105,9 +105,11 @@ export async function POST(request: NextRequest) {
         const token = await createAccountToken(record.id, "reset_password");
         delivery = await sendPasswordResetEmail(request, record.email, token);
       }
-      // Always answer the same way so an unknown address cannot be distinguished from a known one.
+      // Always answer with the same shape and values so an unknown address
+      // cannot be distinguished from a known one. The real delivery outcome is
+      // kept only in the internal audit trail for operations.
       await recordAudit({ request, event: "auth.forgot_password", outcome: "success", email, detail: { ...delivery, accountFound: Boolean(record) } });
-      return NextResponse.json({ ok: true, ...delivery });
+      return NextResponse.json({ ok: true, sent: isEmailConfigured(), configured: isEmailConfigured() });
     }
     if (body.action === "reset-password") {
       const token = textValue(body.token, 128);

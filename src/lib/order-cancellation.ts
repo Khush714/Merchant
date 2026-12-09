@@ -34,8 +34,12 @@ function parseRefund(value: unknown): number {
   return refundPaise;
 }
 
-function normalizeExpectedStatus(value: unknown): string | null {
-  return normalizeExpectedMarketplaceStatus(value).value;
+function normalizeExpectedStatus(value: unknown, action: "CANCEL" | "REJECT"): string | null {
+  const normalized = normalizeExpectedMarketplaceStatus(value);
+  // A canonical paired row can only be cancelled from OUT_FOR_DELIVERY; a
+  // REJECT or legacy `nextStatus` may never claim that precondition.
+  if (normalized.kind === "legacy") return action === "CANCEL" ? "OUT_FOR_DELIVERY" : null;
+  return normalized.value;
 }
 
 function normalizeCancellationStatus(value: unknown): "cancelled" | "rejected" | null {
@@ -70,13 +74,14 @@ export async function cancelOrder(input: {
   if (paired ? !ORDER_CODE.test(input.orderId) : !isUuid(input.orderId)) throw new ApiError("Order not found.", 404);
   const nextStatus = normalizeCancellationStatus(input.nextStatus);
   if (!nextStatus) throw new ApiError("Choose cancel or reject.");
-  if (isLegacyDeliveryStatus(input.nextStatus) || isLegacyDeliveryStatus(input.expectedStatus)) {
-    throw new ApiError("Legacy OUT_FOR_DELIVERY is read-only.", 409);
-  }
+  if (isLegacyDeliveryStatus(input.nextStatus)) throw new ApiError("Legacy OUT_FOR_DELIVERY is read-only.", 409);
   const channel = parseChannel(input.fulfilmentChannel);
   if (channel === "POS") throw new ApiError("Point-of-sale orders are managed by the POS.", 409);
   const orderId = input.orderId;
   const action = nextStatus === "rejected" ? "REJECT" : "CANCEL";
+  if (isLegacyDeliveryStatus(input.expectedStatus) && action !== "CANCEL") {
+    throw new ApiError("Legacy OUT_FOR_DELIVERY is read-only.", 409);
+  }
   const reason = cleanReason(input.reason);
   if (!reason) throw new ApiError("Give a reason for this cancellation.");
   const refundPaise = parseRefund(input.refundPaise);
@@ -85,7 +90,7 @@ export async function cancelOrder(input: {
     : newIdempotencyKey();
 
   if (paired) {
-    const expectedStatus = normalizeExpectedStatus(input.expectedStatus);
+    const expectedStatus = normalizeExpectedStatus(input.expectedStatus, action);
     if (!expectedStatus) throw new ApiError("The current order status is required for connected outlets.");
     const payload = serializeOrderAction({
       orderCode: orderId,
@@ -122,7 +127,7 @@ export async function cancelOrder(input: {
     }
     if (!cancellable.has(current.status)) throw new ApiError("This order can no longer be cancelled.", 409);
     if (typeof input.expectedStatus === "string") {
-      const requested = normalizeExpectedStatus(input.expectedStatus);
+      const requested = normalizeExpectedStatus(input.expectedStatus, action);
       if (!requested || requested !== localStatusToMarketplace(current.status)) {
         throw new ApiError("This order changed on another device. Refreshing the latest status.", 409);
       }

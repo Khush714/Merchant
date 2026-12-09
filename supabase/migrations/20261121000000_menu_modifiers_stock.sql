@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS public.menu_item_modifier_groups (
   menu_item_id uuid NOT NULL REFERENCES public.menu_items(id) ON DELETE cascade,
   modifier_group_id uuid NOT NULL REFERENCES public.menu_modifier_groups(id) ON DELETE cascade,
   business_id uuid NOT NULL REFERENCES public.businesses(id) ON DELETE cascade,
-  CONSTRAINT menu_item_modifier_groups_pkey PRIMARY KEY (menu_item_id, modifier_group_id)
+  CONSTRAINT menu_item_modifier_groups_menu_item_id_modifier_group_id_pk PRIMARY KEY (menu_item_id, modifier_group_id)
 );
 
 CREATE INDEX IF NOT EXISTS menu_mod_groups_business_idx ON public.menu_modifier_groups (business_id);

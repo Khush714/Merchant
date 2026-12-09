@@ -87,6 +87,18 @@ for (const value of ["true", " TRUE "]) {
     assert.equal(verificationRequired(), true, `${String(value)} must enable the gate`);
   });
 }
+withEnv({
+  NODE_ENV: "production", REQUIRE_EMAIL_VERIFICATION: undefined,
+  RESEND_API_KEY: "re_test_key", EMAIL_FROM: "noreply@example.com",
+}, () => {
+  assert.equal(verificationRequired(), true, "production with email delivery must gate unverified accounts by default");
+});
+withEnv({
+  NODE_ENV: "production", REQUIRE_EMAIL_VERIFICATION: "false",
+  RESEND_API_KEY: "re_test_key", EMAIL_FROM: "noreply@example.com",
+}, () => {
+  assert.equal(verificationRequired(), false, "an explicit operator override still disables the gate");
+});
 
 // ApiError is the shared contract behind every auth failure response.
 const authError = new ApiError("Please sign in to continue.", 401, "AUTH_REQUIRED");

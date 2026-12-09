@@ -113,6 +113,57 @@ try {
   assert.equal((await rawRequest("/api/marketplace", { body: "businessId=1", contentType: "text/plain" })).status, 415);
   assert.equal((await rawRequest("/api/marketplace", { body: JSON.stringify({ padding: "x".repeat(140 * 1024) }), contentType: "application/json" })).status, 413);
   assert.equal((await rawRequest("/api/marketplace", { body: "", contentType: "application/json" })).status, 400);
+
+  // Safe auto-resolution is signed, deduplicated and limited to classified playbooks.
+  const autoSecret = process.env.AUTO_RESOLVE_WEBHOOK_SECRET ?? "";
+  if ((process.env.AUTO_RESOLVE_ENABLED ?? "").toLowerCase() === "true" && autoSecret.length >= 32) {
+    const incident = {
+      event: "provider_event.rejected",
+      occurredAt: new Date().toISOString(),
+      requestId: `auto_${run}`,
+      detail: { provider: "payment", reason: "signature" },
+    };
+    assert.equal((await request("/api/integration/auto-resolve", { method: "POST", body: incident })).status, 401);
+    const first = await signedProviderEvent("/api/integration/auto-resolve", autoSecret, incident);
+    assert.equal(first.status, 200);
+    assert.equal(first.data.status, "escalated");
+    assert.equal(first.data.playbook, "triage_only");
+    assert.ok(first.data.fingerprint);
+    const replay = await signedProviderEvent("/api/integration/auto-resolve", autoSecret, incident);
+    assert.equal(replay.status, 200);
+    assert.equal(replay.data.fingerprint, first.data.fingerprint);
+    assert.equal(replay.data.reason, "already handled");
+    const unknown = await signedProviderEvent("/api/integration/auto-resolve", autoSecret, { event: "schema.migration", detail: {} });
+    assert.equal(unknown.status, 200);
+    assert.equal(unknown.data.status, "ignored");
+    assert.equal(unknown.data.playbook, "none");
+    const malformed = await signedProviderEvent("/api/integration/auto-resolve", autoSecret, { detail: {} });
+    assert.equal(malformed.status, 400);
+    // Stale/nonexistent IDs must not become 500s: incidents are audit records,
+    // not rows owned by the business/order they describe.
+    const stale = await signedProviderEvent("/api/integration/auto-resolve", autoSecret, {
+      event: "customer_notification.record_failed",
+      requestId: `stale_${run}`,
+      occurredAt: new Date().toISOString(),
+      orderId: randomUUID(),
+      detail: { kind: "order_placed", detail: "" },
+    });
+    assert.equal(stale.status, 200);
+    assert.equal(stale.data.playbook, "replay_notification");
+    assert.equal(stale.data.status, "retry");
+    const cronUnauthorized = await fetch(`${base}/api/cron/auto-resolve`);
+    assert.equal(cronUnauthorized.status, 401);
+    const cronToken = process.env.CRON_SECRET ?? autoSecret;
+    const cron = await fetch(`${base}/api/cron/auto-resolve`, { headers: { authorization: `Bearer ${cronToken}` } });
+    assert.equal(cron.status, 200);
+    const cronData = await cron.json();
+    assert.equal(cronData.ok, true);
+    assert.equal(Number.isInteger(cronData.scanned), true);
+    assert.ok(Number(scalar(`select count(*) from audit_logs where event='auto_resolve.rejected' and outcome='denied' and created_at > now() - interval '2 minutes'`)) >= 1);
+  } else {
+    console.warn("Skipping auto-resolve endpoint checks; AUTO_RESOLVE_ENABLED/SECRET are not configured.");
+  }
+
   const restaurant = await account(emails[0], "restaurant"), vendor = await account(emails[1], "vendor");
   const reassignTarget = await request("/api/auth", { method: "POST", body: { action: "register", email: emails[2], password: `T3st-${run}` } });
   assert.equal(reassignTarget.status, 201); assert.ok(reassignTarget.cookie); assert.equal(reassignTarget.data.business, null);
@@ -190,7 +241,7 @@ try {
   const competing = await Promise.all([transition(restaurant.cookie, placed.data.order.id, "new", "accepted", { prepMinutes: 20 }), transition(restaurant.cookie, placed.data.order.id, "new", "accepted", { prepMinutes: 20 })]);
   assert.deepEqual(competing.map((result) => result.status).sort(), [200, 409]);
   assert.equal((await transition(restaurant.cookie, placed.data.order.id, "new", "accepted", { prepMinutes: 20 })).status, 409);
-  assert.equal((await transition(restaurant.cookie, placed.data.order.id, "accepted", "preparing")).status, 200);
+  assert.equal((await act(restaurant.cookie, placed.data.order.id, "preparing", "START_PREPARING")).status, 409, "there is no separate start-preparing step");
   assert.equal((await transition(restaurant.cookie, placed.data.order.id, "preparing", "ready")).status, 200);
   const tracking = await request(`/api/marketplace?orderId=${placed.data.order.id}&token=${payload.idempotencyKey}`); assert.equal(tracking.data.order.status, "ready");
   assert.equal((await request(`/api/marketplace?orderId=${placed.data.order.id}&token=${randomUUID()}`)).status, 404);
@@ -261,6 +312,57 @@ try {
   const offerMetrics = (await request("/api/merchant/offers", { cookie: restaurant.cookie })).data.offers.find((offer) => offer.code === "SAVE10");
   assert.equal(offerMetrics.redemptions, 1); assert.equal(offerMetrics.discountGiven, 2500);
   assert.equal(scalar(`select discount from orders where id='${discounted.data.order.id}'`), "2500");
+
+  // Referral engine: hashed invite, first completed order trigger, private reward entitlement.
+  const inviterToken = randomUUID().replaceAll("-", "") + randomUUID().replaceAll("-", "");
+  const friendToken = randomUUID().replaceAll("-", "") + randomUUID().replaceAll("-", "");
+  const referralBody = (extra = {}) => ({ businessId: restaurant.business.id, customerName: "Referred friend", fulfilment: "pickup", items: [{ id: rItem.data.item.id, quantity: 1 }], ...extra });
+  const invite = await request("/api/marketplace/referrals", { method: "POST", body: { token: inviterToken, businessId: restaurant.business.id } });
+  assert.equal(invite.status, 200);
+  assert.match(invite.data.invite.code, /^[a-f0-9]{64}$/i);
+  assert.ok(invite.data.invite.link.includes(invite.data.invite.code));
+  assert.equal((await request("/api/marketplace/referrals", { method: "GET" })).status, 400);
+  assert.equal((await request("/api/marketplace/referrals", { method: "POST", body: { token: inviterToken, businessId: restaurant.business.id, code: invite.data.invite.code } })).status, 200);
+  const selfReferral = await request("/api/marketplace", { method: "POST", body: referralBody({ idempotencyKey: randomUUID(), inboxToken: inviterToken, referralCode: invite.data.invite.code }) });
+  assert.equal(selfReferral.status, 201, "a self-referral must not block the order");
+  assert.equal(scalar(`select referral_invite_id from orders where id='${selfReferral.data.order.id}'`) ?? "", "", "a self-referral must not be attributed");
+  const referredOrder = await request("/api/marketplace", { method: "POST", body: referralBody({ idempotencyKey: randomUUID(), inboxToken: friendToken, referralCode: invite.data.invite.code }) });
+  assert.equal(referredOrder.status, 201);
+  assert.equal(scalar(`select status from referral_conversions where order_id='${referredOrder.data.order.id}'`), "pending");
+  assert.notEqual(scalar(`select referral_invite_id from orders where id='${referredOrder.data.order.id}'`), "");
+  assert.equal((await transition(restaurant.cookie, referredOrder.data.order.id, "new", "accepted", { prepMinutes: 20 })).status, 200);
+  assert.equal(scalar(`select status from referral_conversions where order_id='${referredOrder.data.order.id}'`), "pending", "placing and accepting must not earn");
+  assert.equal((await transition(restaurant.cookie, referredOrder.data.order.id, "preparing", "ready")).status, 200);
+  assert.equal((await transition(restaurant.cookie, referredOrder.data.order.id, "ready", "completed")).status, 200);
+  assert.equal(scalar(`select status from referral_conversions where order_id='${referredOrder.data.order.id}'`), "rewarded");
+  const rewardSummary = await request(`/api/marketplace/referrals?token=${inviterToken}&businessId=${restaurant.business.id}&code=${invite.data.invite.code}`);
+  assert.equal(rewardSummary.status, 200);
+  assert.equal(rewardSummary.data.earned, 1);
+  assert.equal(rewardSummary.data.rewards.length, 1);
+  const rewardCode = rewardSummary.data.rewards[0].code;
+  assert.match(rewardCode, /^REF-[A-Z0-9]{12}$/);
+  assert.equal((await request(`/api/marketplace?businessId=${restaurant.business.id}`)).data.offers.some((offer) => offer.code === rewardCode), false, "friend rewards stay private");
+  assert.equal((await request(`/api/marketplace/notifications?token=${inviterToken}`)).data.notifications.some((note) => note.kind === "referral_reward"), true);
+  const repeatFriend = await request("/api/marketplace", { method: "POST", body: referralBody({ idempotencyKey: randomUUID(), inboxToken: friendToken, referralCode: invite.data.invite.code }) });
+  assert.equal(repeatFriend.status, 201, "a repeat referral code must not block the order");
+  assert.equal(scalar(`select count(*) from referral_conversions where referred_inbox_hash='${hash(friendToken)}'`), "1");
+  const wrongBrowser = await request("/api/marketplace", { method: "POST", body: referralBody({ idempotencyKey: randomUUID(), inboxToken: friendToken, offerCode: rewardCode }) });
+  assert.equal(wrongBrowser.status, 403, "only the inviter can redeem the reward code");
+  const usedReward = await request("/api/marketplace", { method: "POST", body: referralBody({ idempotencyKey: randomUUID(), inboxToken: inviterToken, offerCode: rewardCode }) });
+  assert.equal(usedReward.status, 201);
+  assert.equal(usedReward.data.order.discount, 10000);
+  assert.equal(usedReward.data.order.total, 15000);
+  assert.equal(scalar(`select status from referral_rewards where code='${rewardCode}'`), "redeemed");
+  assert.equal((await request("/api/marketplace", { method: "POST", body: referralBody({ idempotencyKey: randomUUID(), inboxToken: inviterToken, offerCode: rewardCode }) })).status, 409);
+  const cancelledToken = randomUUID().replaceAll("-", "") + randomUUID().replaceAll("-", "");
+  const cancelledOrder = await request("/api/marketplace", { method: "POST", body: referralBody({ idempotencyKey: randomUUID(), inboxToken: cancelledToken, referralCode: invite.data.invite.code }) });
+  assert.equal(cancelledOrder.status, 201);
+  assert.equal(scalar(`select status from referral_conversions where order_id='${cancelledOrder.data.order.id}'`), "pending");
+  assert.equal((await act(restaurant.cookie, cancelledOrder.data.order.id, "new", "CANCEL", { reason: "Referral void test" })).status, 200);
+  assert.equal(scalar(`select status from referral_conversions where order_id='${cancelledOrder.data.order.id}'`), "void", "a cancelled order must not earn");
+  const retryFriend = await request("/api/marketplace", { method: "POST", body: referralBody({ idempotencyKey: randomUUID(), inboxToken: cancelledToken, referralCode: invite.data.invite.code }) });
+  assert.equal(retryFriend.status, 201);
+  assert.equal(scalar(`select count(*) from referral_conversions where referred_inbox_hash='${hash(cancelledToken)}' and status='pending'`), "1", "a voided conversion releases the friend to qualify again");
   const discountedDto = (await request("/api/merchant/orders?status=all", { cookie: restaurant.cookie })).data.orders.find((order) => order.id === discounted.data.order.id);
   assert.equal(discountedDto.discount, 2500); assert.equal(discountedDto.offerCode, "SAVE10");
   // Staff roles: owner-managed access, server-side permission checks and soft removal.
@@ -300,7 +402,6 @@ try {
   assert.equal((await request("/api/marketplace", { method: "POST", body: deliveryPayload })).status, 400);
   const delivery = await request("/api/marketplace", { method: "POST", body: { ...deliveryPayload, deliveryAddress: "Test delivery address" } }); assert.equal(delivery.status, 201);
   assert.equal((await transition(restaurant.cookie, delivery.data.order.id, "new", "accepted", { prepMinutes: 20 })).status, 200);
-  assert.equal((await transition(restaurant.cookie, delivery.data.order.id, "accepted", "preparing")).status, 200);
   // Marking ready changes only the kitchen status; delivery needs separate explicit facts.
   const ready = await transition(restaurant.cookie, delivery.data.order.id, "preparing", "ready");
   assert.equal(ready.status, 200); assert.equal(ready.data.order.status, "ready");
@@ -327,7 +428,6 @@ try {
   const raceOrder = await request("/api/marketplace", { method: "POST", body: { ...deliveryPayload, idempotencyKey: raceKey, deliveryAddress: "Race delivery address" } });
   assert.equal(raceOrder.status, 201);
   assert.equal((await transition(restaurant.cookie, raceOrder.data.order.id, "new", "accepted", { prepMinutes: 20 })).status, 200);
-  assert.equal((await transition(restaurant.cookie, raceOrder.data.order.id, "accepted", "preparing")).status, 200);
   const [readyRace, switched] = await Promise.all([
     transition(restaurant.cookie, raceOrder.data.order.id, "preparing", "ready"),
     request("/api/merchant/orders", { method: "PATCH", cookie: restaurant.cookie, body: { id: raceOrder.data.order.id, fulfilment: "pickup" } }),
@@ -342,7 +442,7 @@ try {
   if (providerEventsEnabled) {
     const providerOrder = await request("/api/marketplace", { method: "POST", body: { ...deliveryPayload, idempotencyKey: randomUUID(), deliveryAddress: "Provider test address" } });
     assert.equal(providerOrder.status, 201);
-    for (const [from, to, extra] of [["new", "accepted", { prepMinutes: 10 }], ["accepted", "preparing", {}], ["preparing", "ready", {}]]) {
+    for (const [from, to, extra] of [["new", "accepted", { prepMinutes: 10 }], ["preparing", "ready", {}]]) {
       const result = await transition(restaurant.cookie, providerOrder.data.order.id, from, to, extra);
       assert.equal(result.status, 200);
       if (to === "ready") { assert.equal(result.data.order.status, "ready"); assert.ok(!result.data.dispatch); }
@@ -396,11 +496,21 @@ try {
     idempotencyKey: `alias_${run}`,
   } });
   assert.equal(legacyAlias.status, 200, JSON.stringify(legacyAlias.data));
-  assert.equal(legacyAlias.data.order.status, "accepted");
+  assert.equal(legacyAlias.data.order.status, "preparing");
   assert.equal((await request("/api/merchant/orders", { method: "PATCH", cookie: restaurant.cookie, body: {
-    id: aliasOrder.data.order.id, expectedStatus: "accepted", nextStatus: "out_for_delivery",
+    id: aliasOrder.data.order.id, expectedStatus: "preparing", nextStatus: "out_for_delivery",
     idempotencyKey: `legacy_${run}`,
   } })).status, 400);
+  // A canonical precondition is valid only for a paired picked-up row; local
+  // orders can neither start nor close an unverified legacy delivery state.
+  assert.equal((await request("/api/merchant/orders", { method: "PATCH", cookie: restaurant.cookie, body: {
+    id: aliasOrder.data.order.id, expectedStatus: "OUT_FOR_DELIVERY", action: "RECORD_BOOKING",
+    reference: "LOCAL-LEGACY", idempotencyKey: `legacy_expected_${run}`,
+  } })).status, 400);
+  assert.equal((await request("/api/merchant/orders", { method: "PATCH", cookie: restaurant.cookie, body: {
+    id: aliasOrder.data.order.id, expectedStatus: "OUT_FOR_DELIVERY", action: "CONFIRM_DELIVERY",
+    idempotencyKey: `legacy_confirm_${run}`,
+  } })).status, 409);
   assert.equal((await request("/api/merchant/orders", { method: "PATCH", cookie: restaurant.cookie, body: {
     id: aliasOrder.data.order.id, expectedStatus: "accepted", action: "START_PREPARING",
     fulfilmentChannel: "POS", idempotencyKey: `pos_${run}`,
@@ -408,7 +518,7 @@ try {
 
   // Cancellation, its delivery event and its refund commit in one transaction.
   sql(`insert into payment_attempts (business_id, order_id, provider_reference, amount_paise, status) values ('${restaurant.business.id}', '${aliasOrder.data.order.id}', 'CANCEL-PAY-${run}', 10000, 'paid')`);
-  const cancelBody = { expectedStatus: "accepted", nextStatus: "cancelled", reason: "Customer request", refundPaise: 5000, idempotencyKey: `cancel_${run}` };
+  const cancelBody = { expectedStatus: "preparing", nextStatus: "cancelled", reason: "Customer request", refundPaise: 5000, idempotencyKey: `cancel_${run}` };
   const cancelled = await request(`/api/merchant/orders/${aliasOrder.data.order.id}/cancel`, { method: "POST", cookie: restaurant.cookie, body: cancelBody });
   assert.equal(cancelled.status, 200, JSON.stringify(cancelled.data));
   assert.equal(cancelled.data.refundRequested, true);
@@ -426,7 +536,7 @@ try {
   assert.equal((await transition(vendor.cookie, second.data.order.id, "new", "accepted", { prepMinutes: 15 })).status, 200);
   await request("/api/merchant/business", { method: "PATCH", cookie: vendor.cookie, body: { action: "availability", isOpen: false } });
   assert.equal((await request("/api/marketplace", { method: "POST", body: { ...vPayload, idempotencyKey: randomUUID() } })).status, 409);
-  const retained = await request("/api/merchant/orders?status=accepted", { cookie: vendor.cookie }); assert.ok(retained.data.orders.some((o) => o.id === second.data.order.id));
+  const retained = await request("/api/merchant/orders?status=preparing", { cookie: vendor.cookie }); assert.ok(retained.data.orders.some((o) => o.id === second.data.order.id));
   await request("/api/merchant/business", { method: "PATCH", cookie: vendor.cookie, body: { action: "availability", isOpen: true } });
   const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date()).split(":").map(Number);
   const minute = parts[0] * 60 + parts[1], clock = (n) => `${String(Math.floor((n % 1440) / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}`;
@@ -458,6 +568,71 @@ try {
   assert.equal(analyticsStaff.status, 200);
   assert.equal((await request("/api/merchant/analytics", { cookie: reassignTarget.cookie })).status, 403);
   assert.equal((await request("/api/merchant/staff", { method: "DELETE", cookie: restaurant.cookie, body: { id: analyticsStaff.data.staff.id } })).status, 200);
+
+  // Loyalty: merchant settings, browser-scoped points, completion earn and server-priced redemption.
+  const loyaltyToken = randomUUID().replaceAll("-", "") + randomUUID().replaceAll("-", "");
+  const loyaltyView = () => request(`/api/marketplace/loyalty?token=${loyaltyToken}&businessId=${restaurant.business.id}`);
+  assert.equal((await request("/api/merchant/loyalty")).status, 401);
+  assert.equal((await request("/api/merchant/loyalty", { cookie: restaurant.cookie })).status, 200);
+  const loyaltySettings = await request("/api/merchant/loyalty", { method: "PATCH", cookie: restaurant.cookie, body: {
+    enabled: true, earnPaisePerPoint: 5000, redeemPaisePerPoint: 100, minRedeemPoints: 2,
+    maxRedeemPaise: 5000, maxRedeemPercent: 50, maxEarnPerOrder: 100, dailyEarnCap: 1000,
+  } });
+  assert.equal(loyaltySettings.status, 200);
+  assert.equal(loyaltySettings.data.program.earnPaisePerPoint, 5000);
+  assert.equal((await request("/api/merchant/loyalty", { method: "PATCH", cookie: restaurant.cookie, body: { enabled: "yes" } })).status, 400);
+  const loyaltyInitial = await loyaltyView();
+  assert.equal(loyaltyInitial.status, 200);
+  assert.equal(loyaltyInitial.data.balance, 0);
+  assert.equal((await request(`/api/marketplace/loyalty?token=short&businessId=${restaurant.business.id}`)).status, 400);
+  const loyaltyBody = (extra = {}) => ({ businessId: restaurant.business.id, customerName: "Rewards customer", fulfilment: "pickup", items: [{ id: rItem.data.item.id, quantity: 1 }], inboxToken: loyaltyToken, ...extra });
+  async function completePickupOrder(id, expectedPoints = 6) {
+    assert.equal((await transition(restaurant.cookie, id, "new", "accepted", { prepMinutes: 20 })).status, 200);
+    assert.equal((await transition(restaurant.cookie, id, "preparing", "ready")).status, 200);
+    const completed = await transition(restaurant.cookie, id, "ready", "completed");
+    assert.equal(completed.status, 200);
+    assert.equal(completed.data.order.loyaltyPointsEarned, expectedPoints);
+  }
+  const earnOrder1 = await request("/api/marketplace", { method: "POST", body: loyaltyBody({ idempotencyKey: randomUUID() }) });
+  const earnOrder2 = await request("/api/marketplace", { method: "POST", body: loyaltyBody({ idempotencyKey: randomUUID() }) });
+  assert.equal(earnOrder1.status, 201); assert.equal(earnOrder2.status, 201);
+  assert.equal(scalar(`select loyalty_points_earned from orders where id='${earnOrder1.data.order.id}'`), "0", "placing an order must not earn points");
+  await completePickupOrder(earnOrder1.data.order.id);
+  await completePickupOrder(earnOrder2.data.order.id);
+  const afterEarn = await loyaltyView();
+  assert.equal(afterEarn.data.balance, 12, "two ₹300 completions earn six points each");
+  assert.equal(afterEarn.data.ledger.filter((row) => row.kind === "earn").length, 2);
+  assert.equal((await request(`/api/marketplace/notifications?token=${loyaltyToken}`)).data.notifications.filter((note) => note.kind === "loyalty_earned").length, 2);
+  const redeemPayload = loyaltyBody({ idempotencyKey: randomUUID(), loyaltyPoints: 10 });
+  const redeemedOrder = await request("/api/marketplace", { method: "POST", body: redeemPayload });
+  assert.equal(redeemedOrder.status, 201);
+  assert.equal(redeemedOrder.data.order.loyaltyPointsSpent, 10);
+  assert.equal(redeemedOrder.data.order.loyaltyDiscount, 1000);
+  assert.equal(redeemedOrder.data.order.total, 29000);
+  const redeemedRetry = await request("/api/marketplace", { method: "POST", body: redeemPayload });
+  assert.equal(redeemedRetry.data.order.id, redeemedOrder.data.order.id);
+  assert.equal(scalar(`select count(*) from loyalty_ledger_entries where order_id='${redeemedOrder.data.order.id}' and kind='redeem'`), "1", "a checkout retry must not spend points twice");
+  assert.equal((await loyaltyView()).data.balance, 2);
+  assert.equal((await request("/api/marketplace", { method: "POST", body: loyaltyBody({ idempotencyKey: randomUUID(), loyaltyPoints: 99 }) })).status, 409);
+  assert.equal((await request("/api/marketplace", { method: "POST", body: loyaltyBody({ idempotencyKey: randomUUID(), inboxToken: undefined, loyaltyPoints: 2 }) })).status, 400, "redemption requires the browser token");
+  await completePickupOrder(redeemedOrder.data.order.id, 5);
+  assert.equal((await loyaltyView()).data.balance, 7, "completing the discounted order earns points on the final payable amount");
+
+  // Offer discount is applied first; loyalty prices the reduced subtotal.
+  const combinedPayload = loyaltyBody({ idempotencyKey: randomUUID(), offerCode: "SAVE10", loyaltyPoints: 7 });
+  const combinedOrder = await request("/api/marketplace", { method: "POST", body: combinedPayload });
+  assert.equal(combinedOrder.status, 201);
+  assert.equal(combinedOrder.data.order.discount, 3000);
+  assert.equal(combinedOrder.data.order.loyaltyPointsSpent, 7);
+  assert.equal(combinedOrder.data.order.loyaltyDiscount, 700);
+  assert.equal(combinedOrder.data.order.total, 26300);
+  assert.equal((await loyaltyView()).data.balance, 0);
+  await completePickupOrder(combinedOrder.data.order.id, 5);
+  const finalLoyalty = await loyaltyView();
+  assert.equal(finalLoyalty.data.balance, 5);
+  const loyaltyMetrics = await request("/api/merchant/loyalty", { cookie: restaurant.cookie });
+  assert.deepEqual(loyaltyMetrics.data.metrics, { members: 1, outstandingPoints: 5, issued30d: 22, redeemed30d: 17, redemptionOrders30d: 2, estimatedValuePaise: 500 });
+
   let duplicateSettlementRejected = false;
   try { sql(`insert into settlements (business_id, external_id, marketplace_order_id, amount, status, source_updated_at) values ('${restaurant.business.id}', 'settle_dup_${run}', '${settlementOrder}', 100, 'paid', now())`); } catch { duplicateSettlementRejected = true; }
   assert.equal(duplicateSettlementRejected, true);
@@ -576,14 +751,17 @@ try {
   const linkedAuth = await request("/api/auth", { cookie: ownerSession.cookie });
   assert.equal(linkedAuth.data.businesses.find((entry) => entry.id === secondOutlet.data.business.id).linked, true);
   assert.equal(linkedAuth.data.businesses.find((entry) => entry.id === restaurant.business.id).linked, false);
+  const pairedRewards = await request(`/api/marketplace/loyalty?token=${loyaltyToken}&businessId=${secondOutlet.data.business.id}`);
+  assert.equal(pairedRewards.status, 200); assert.equal(pairedRewards.data.available, false);
+  assert.equal((await request("/api/merchant/loyalty", { cookie: ownerSession.cookie })).status, 409, "paired outlets have no local rewards");
   sql(`delete from business_marketplace_links where business_id='${secondOutlet.data.business.id}'`);
   // Owner recovery may now point an outlet at an account that already owns other outlets.
   const multiOwnerReassignment = await adminOwnerRequest({ businessId: vendor.business.id, email: emails[0] });
   assert.equal(multiOwnerReassignment.status, 200);
   assert.equal((await request("/api/auth", { cookie: ownerSession.cookie })).data.businesses.length, 3);
   assert.equal((await adminOwnerRequest({ businessId: vendor.business.id, email: emails[1] })).status, 200);
-  console.log("PASS: security headers, opt-in verification gate, registration, approval, owner recovery, marketplace, concurrency, feedback and replies, offers and server-side discounts, staff roles and permissions, multi-outlet ownership and session-scoped switching, signed courier/payment webhooks, sessions, password change, hashed audit trail, email verification, single-use password reset and authoritative settlement mirror, compliance permissions and pro forma invoices");
+  console.log("PASS: security headers, opt-in verification gate, registration, approval, owner recovery, marketplace, concurrency, feedback and replies, offers and server-side discounts, staff roles and permissions, multi-outlet ownership and session-scoped switching, signed courier/payment webhooks, browser-scoped rewards, sessions, password change, hashed audit trail, email verification, single-use password reset and authoritative settlement mirror, compliance permissions and pro forma invoices");
 } finally {
-  try { sql(`begin; delete from audit_logs where actor_user_id in (${owners}) or business_id in (${shopIds()}) or actor_email_hash in (${emailHashes}) or (event in ('auth.verify_email','auth.reset_password') and outcome='failure'); delete from account_tokens where user_id in (${owners}); delete from order_events where order_id in (${testOrders()}); delete from order_items where order_id in (${testOrders()}); delete from provider_events where order_id in (${testOrders()}); delete from payment_attempts where order_id in (${testOrders()}); delete from orders where business_id in (${shopIds()}); delete from offers where business_id in (${shopIds()}); delete from staff_members where business_id in (${shopIds()}); delete from menu_items where business_id in (${shopIds()}); delete from settlements where business_id in (${shopIds()}); delete from tax_invoices where business_id in (${shopIds()}); delete from compliance_documents where business_id in (${shopIds()}); delete from compliance_agreement_acceptances where business_id in (${shopIds()}); delete from business_compliance where business_id in (${shopIds()}); delete from settlements where business_id in (${shopIds()}); delete from business_marketplace_links where business_id in (${shopIds()}); delete from sessions where user_id in (${owners}); delete from businesses where id in (${shopIds()}); delete from users where id in (${owners}); commit;`); }
+  try { sql(`begin; delete from auto_resolution_incidents where business_id in (${shopIds()}) or order_id in (${testOrders()}) or request_id like 'auto_%' or request_id like 'stale_%'; delete from audit_logs where actor_user_id in (${owners}) or business_id in (${shopIds()}) or actor_email_hash in (${emailHashes}) or (event in ('auth.verify_email','auth.reset_password') and outcome='failure') or (event like 'auto_resolve.%' and created_at > now() - interval '10 minutes'); delete from account_tokens where user_id in (${owners}); delete from order_events where order_id in (${testOrders()}); delete from order_items where order_id in (${testOrders()}); delete from provider_events where order_id in (${testOrders()}); delete from payment_attempts where order_id in (${testOrders()}); delete from orders where business_id in (${shopIds()}); delete from offers where business_id in (${shopIds()}); delete from staff_members where business_id in (${shopIds()}); delete from menu_items where business_id in (${shopIds()}); delete from settlements where business_id in (${shopIds()}); delete from tax_invoices where business_id in (${shopIds()}); delete from compliance_documents where business_id in (${shopIds()}); delete from compliance_agreement_acceptances where business_id in (${shopIds()}); delete from business_compliance where business_id in (${shopIds()}); delete from settlements where business_id in (${shopIds()}); delete from business_marketplace_links where business_id in (${shopIds()}); delete from sessions where user_id in (${owners}); delete from businesses where id in (${shopIds()}); delete from users where id in (${owners}); commit;`); }
   catch (error) { console.error("Could not clean up disposable test records:", error.message); process.exitCode = 1; }
 }

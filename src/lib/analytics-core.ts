@@ -23,6 +23,8 @@ export type AnalyticsOrderRow = {
   paymentStatus: string;
   total: number;
   discount: number;
+  /** Loyalty redemption is a discount too, but never attributed to an offer code. */
+  loyaltyDiscount?: number;
   offerCode: string;
 };
 
@@ -77,7 +79,10 @@ export function buildAdvancedAnalytics(
     paymentBucket.orders += 1;
 
     if (isCompleted(row)) {
-      const total = money(row.total), discount = money(row.discount);
+      const total = money(row.total);
+      const offerDiscount = money(row.discount);
+      const loyaltyDiscount = money(row.loyaltyDiscount ?? 0);
+      const discount = offerDiscount + loyaltyDiscount;
       completed += 1;
       discountsGiven += discount;
       dayBucket.completed += 1;
@@ -91,7 +96,8 @@ export function buildAdvancedAnalytics(
       if (code) {
         const offer = offers.get(code) ?? { redemptions: 0, discountGiven: 0, grossSales: 0 };
         offer.redemptions += 1;
-        offer.discountGiven += discount;
+        // Keep offer attribution to the offer itself; loyalty savings are reported separately.
+        offer.discountGiven += offerDiscount;
         offer.grossSales += total;
         offers.set(code, offer);
       }

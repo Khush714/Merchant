@@ -91,7 +91,17 @@ async function mockRequest(request, response) {
       delivery: { state: "NOT_STARTED" }, ...extra,
     });
     return send(response, 200, { ok: true, hasMore: false, page: 1, orders: [
+      order("SV-CANONICAL-42", "OUT_FOR_DELIVERY", {
+        delivery: { state: "DELIVERED", reference: "OLD-BOOKING" },
+        customerPhone: "9000000001",
+        deliveryBookingReference: "TOP-BOOKING",
+        deliveryRecordedAt: "2026-11-28T09:30:00.000Z",
+        deliveryPickupConfirmedAt: "2026-11-28T09:45:00.000Z",
+        deliveryDeliveredAt: null,
+        allowedActions: ["RECORD_BOOKING", "CONFIRM_PICKUP", "CANCEL"],
+      }),
       order("SV-LEGACY-42", "OUT_FOR_DELIVERY", {
+        fulfilmentChannel: "DIRECT",
         delivery: { state: "DELIVERED", reference: "OLD-BOOKING" },
         allowedActions: ["RECORD_BOOKING", "CONFIRM_PICKUP"],
       }),
@@ -231,9 +241,18 @@ try {
   assert.equal(action.data.order.fulfilmentChannel, "MERCHANT_APP");
   assert.deepEqual(action.data.order.allowedActions, ["CONFIRM_PICKUP", "CANCEL"]);
 
-  // Paired DTOs keep legacy movement unverified and ignore POS action lists.
+  // Paired canonical rows are picked up; top-level facts and phone are relayed
+  // verbatim. Legacy/DIRECT rows stay unverified and POS action lists are ignored.
   const pairedOrders = await api("/api/merchant/orders?status=all", { cookie });
   assert.equal(pairedOrders.status, 200, JSON.stringify(pairedOrders.data));
+  const canonicalOrder = pairedOrders.data.orders.find((order) => order.id === "SV-CANONICAL-42");
+  assert.equal(canonicalOrder.status, "out_for_delivery");
+  assert.equal(canonicalOrder.delivery.state, "PICKED_UP");
+  assert.equal(canonicalOrder.delivery.reference, "TOP-BOOKING");
+  assert.equal(canonicalOrder.delivery.recordedAt, "2026-11-28T09:30:00.000Z");
+  assert.equal(canonicalOrder.delivery.pickupConfirmedAt, "2026-11-28T09:45:00.000Z");
+  assert.equal(canonicalOrder.customerPhone, "9000000001");
+  assert.deepEqual(canonicalOrder.allowedActions, ["CONFIRM_DELIVERY", "CANCEL"]);
   const legacyOrder = pairedOrders.data.orders.find((order) => order.id === "SV-LEGACY-42");
   assert.equal(legacyOrder.status, "out_for_delivery");
   assert.equal(legacyOrder.delivery.state, "UNVERIFIED");
@@ -241,6 +260,31 @@ try {
   const posOrder = pairedOrders.data.orders.find((order) => order.id === "SV-POS-42");
   assert.equal(posOrder.fulfilmentChannel, "POS");
   assert.deepEqual(posOrder.allowedActions, []);
+
+  // A canonical picked-up row can only be closed or cancelled from its real
+  // upstream precondition. A new booking step may never reuse that status.
+  const canonicalConfirm = await api("/api/merchant/orders", { cookie, method: "PATCH", body: {
+    orderCode: "SV-CANONICAL-42", expectedStatus: "OUT_FOR_DELIVERY", action: "CONFIRM_DELIVERY",
+    fulfilment: "delivery", addressText: "12 Main Street", customerPhone: "9000000001",
+    idempotencyKey: "paired_canonical_123456",
+  } });
+  assert.equal(canonicalConfirm.status, 200, JSON.stringify(canonicalConfirm.data));
+  assert.equal(orderActionBodies.at(-1).expectedStatus, "OUT_FOR_DELIVERY");
+  assert.ok(!("customerPhone" in orderActionBodies.at(-1)) && !("phone" in orderActionBodies.at(-1)), "paired actions never carry phone fields");
+  assert.equal(canonicalConfirm.data.order.customerPhone, "9000000001", "display phone survives the action response");
+  assert.equal(canonicalConfirm.data.order.delivery.state, "PICKED_UP", "an incomplete upstream ack never claims delivery");
+  assert.deepEqual(canonicalConfirm.data.order.allowedActions, ["CONFIRM_DELIVERY", "CANCEL"]);
+  assert.equal((await api("/api/merchant/orders", { cookie, method: "PATCH", body: {
+    orderCode: "SV-CANONICAL-42", expectedStatus: "OUT_FOR_DELIVERY", action: "RECORD_BOOKING",
+    reference: "SECOND-BOOKING", idempotencyKey: "paired_canonical_bad_123456",
+  } })).status, 400);
+  const canonicalCancel = await api("/api/merchant/orders/SV-CANONICAL-42/cancel", {
+    cookie, method: "POST",
+    body: { expectedStatus: "OUT_FOR_DELIVERY", nextStatus: "cancelled", reason: "Customer request", idempotencyKey: "paired_canonical_cancel_123456" },
+  });
+  assert.equal(canonicalCancel.status, 200, JSON.stringify(canonicalCancel.data));
+  assert.equal(orderActionBodies.at(-1).action, "CANCEL");
+  assert.equal(orderActionBodies.at(-1).expectedStatus, "OUT_FOR_DELIVERY");
 
   // Legacy nextStatus aliases map to explicit actions; OUT_FOR_DELIVERY is read-only.
   const alias = await api("/api/merchant/orders", { cookie, method: "PATCH", body: {

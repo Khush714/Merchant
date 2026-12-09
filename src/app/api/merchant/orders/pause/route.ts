@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { after } from "next/server";
 import { ApiError, BODY_LIMITS, fail, rateLimit, readJson, recordAudit, requireBusiness, sameOrigin } from "@/lib/server";
 import { applyStorePause, parseStorePause } from "@/lib/store-pause";
 
@@ -20,13 +21,15 @@ export async function POST(request: NextRequest) {
       until: body.until,
     });
     const updated = await applyStorePause(business, action === "pause", reason, until);
-    await recordAudit({
-      request,
-      event: action === "pause" ? "store.pause" : "store.resume",
-      outcome: "success",
-      userId: user.id,
-      businessId: business.id,
-      detail: { reason, until, source: "quick-pause" },
+    after(async () => {
+      await recordAudit({
+        request,
+        event: action === "pause" ? "store.pause" : "store.resume",
+        outcome: "success",
+        userId: user.id,
+        businessId: business.id,
+        detail: { reason, until, source: "quick-pause" },
+      });
     });
     return NextResponse.json({ business: updated });
   } catch (error) { return fail(error, request); }

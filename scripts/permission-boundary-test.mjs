@@ -80,6 +80,8 @@ const guardedEndpoints = [
   ["merchant/offers/route.ts", { POST: "offers.write", PATCH: "offers.write", DELETE: "offers.write" }],
   ["merchant/menu/route.ts", { POST: "menu.write" }],
   ["merchant/orders/pause/route.ts", { POST: "orders.pause" }],
+  ["merchant/workspace/route.ts", { GET: "overview.read" }],
+  ["merchant/events/route.ts", { GET: "orders.read" }],
 ];
 for (const [file, expected] of guardedEndpoints) {
   for (const [method, permission] of Object.entries(expected)) {

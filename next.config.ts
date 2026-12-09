@@ -14,6 +14,7 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // reactCompiler: true, // Enable after installing babel-plugin-react-compiler
   experimental: {
     agentUpgrade: "security",
   },

@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/db";
 import { validateProductionConfig } from "@/lib/config";
 import { gatewayMode } from "@/lib/payment-provider-core";
+import { EXPECTED_SCHEMA_VERSION } from "@/lib/schema-version";
 import { ApiError, fail, rateLimit } from "@/lib/server";
 import { logError } from "@/lib/telemetry";
 
@@ -18,17 +19,29 @@ export async function GET(request: NextRequest) {
 
     const report = validateProductionConfig();
     let database = false;
+    let schema = false;
     try {
       await db.execute(sql`select 1`);
       database = true;
     } catch (error) {
       logError("health.ready_database_failed", error);
     }
+    if (database) {
+      try {
+        const result = await db.execute<{ version: string }>(
+          sql`select version from public.schema_status where version = ${EXPECTED_SCHEMA_VERSION}`,
+        );
+        schema = result.rows.length > 0;
+      } catch (error) {
+        logError("health.ready_schema_failed", error);
+      }
+    }
 
-    const ok = report.ok && database;
+    const ok = report.ok && database && schema;
     return Response.json({
       ok,
       database,
+      schema,
       config: report.ok,
       configWarnings: report.warnings.length,
       dependencies: {
@@ -40,6 +53,9 @@ export async function GET(request: NextRequest) {
         paymentWebhook: has("PAYMENT_WEBHOOK_SECRET"),
         courierWebhook: has("COURIER_WEBHOOK_SECRET"),
         courierDispatch: all("COURIER_DISPATCH_URL", "COURIER_DISPATCH_SECRET"),
+        savourRider: all("SAVOUR_RIDER_API_URL", "SAVOUR_RIDER_MARKETPLACE_WEBHOOK_SECRET", "SAVOUR_RIDER_MERCHANT_API_SECRET"),
+        autoResolve: all("AUTO_RESOLVE_WEBHOOK_SECRET")
+          && (process.env.AUTO_RESOLVE_ENABLED ?? "").trim().toLowerCase() === "true",
         email: all("RESEND_API_KEY", "EMAIL_FROM"),
       },
     }, { status: ok ? 200 : 503, headers: { "Cache-Control": "no-store" } });

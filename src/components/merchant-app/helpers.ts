@@ -50,8 +50,7 @@ export function demoItemReport(orders: Order[], range: RevenueRange): ItemAnalyt
   );
   return localItemAnalytics(rows, bounds);
 }
-/** How often the open workspace checks Marketplace's cheap change signal. */
-export const SIGNAL_INTERVAL_MS = 1500;
+/** Fallbacks for the live-update connection: a held tab still gets a slow retry when offline. */
 export const HIDDEN_RETRY_MS = 5000;
 export const MAX_SIGNAL_RETRY_MS = 20000;
 

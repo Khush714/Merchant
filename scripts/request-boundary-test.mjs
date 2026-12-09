@@ -61,6 +61,8 @@ const request = (headers) => ({
 });
 withEnv({ APP_ORIGIN: "" }, () => {
   assert.doesNotThrow(() => sameOrigin(request({})), "a same-origin browser request has no Origin header");
+  assert.throws(() => sameOrigin(request({ "sec-fetch-site": "cross-site" })), (error) =>
+    error instanceof ApiError && error.status === 403, "a browser cross-site request cannot hide its origin by omitting it");
   assert.doesNotThrow(() => sameOrigin(request({ origin: "https://public.example.com", host: "public.example.com" })));
   assert.doesNotThrow(() => sameOrigin(request({
     origin: "https://public.example.com", host: "10.0.0.4", "x-forwarded-host": "public.example.com",

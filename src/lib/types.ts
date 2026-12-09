@@ -2,9 +2,11 @@ import type { AppRole, StaffRole } from "@/lib/roles";
 import type { PaymentState } from "@/lib/payment-state";
 import type { DayPart, DeliveryZone, ServicePoint, WeeklyDayHours } from "@/lib/service-config";
 import type { DeliveryAction, DeliveryEvent, DeliveryState, FulfilmentChannel, OrderDelivery } from "@/lib/delivery-workflow";
+import type { LoyaltyProgram, RedeemPlan } from "@/lib/loyalty-core";
 
 export type { DayPart, DeliveryZone, ServicePoint, WeeklyDayHours } from "@/lib/service-config";
 export type { DeliveryAction, DeliveryEvent, DeliveryState, FulfilmentChannel, OrderDelivery } from "@/lib/delivery-workflow";
+export type { LoyaltyProgram, RedeemPlan } from "@/lib/loyalty-core";
 
 export type AuthUser = { id: string; email: string; emailVerified: boolean };
 export type BusinessType = "restaurant" | "vendor";
@@ -56,18 +58,32 @@ export type MenuItem = {
 export type OrderItem = { id: string; name: string; quantity: number; unitPrice: number; lineTotal?: number; modifiers?: { name: string; quantity: number; priceCents: number }[] };
 export type Order = {
   id: string; orderNumber: number; businessId: string; customerName: string; customerNote: string;
+  /** Paired-only pass-through from Marketplace; local/unpaired orders may omit it. */
+  customerPhone?: string;
   total: number; status: OrderStatus; fulfilment: "pickup" | "delivery"; deliveryAddress: string; paymentStatus: string;
+  deliveryLatitude?: number | null; deliveryLongitude?: number | null;
+  /** Paired mutation responses carry this so accept-time Rider dispatch need not refetch. */
+  itemCount?: number;
   paymentMethod: string; prepMinutes: number | null; rejectionReason: string; createdAt: string;
   updatedAt: string; items: OrderItem[];
   rating: number | null; review: string; feedbackAt: string | null;
   merchantResponse: string; merchantRespondedAt: string | null;
   offerId: string | null; offerCode: string; discount: number;
+  /** Loyalty redemption and earn snapshots. Offer `discount` stays separate from `loyaltyDiscount`. */
+  loyaltyPointsSpent?: number; loyaltyDiscount?: number; loyaltyPointsEarned?: number;
+  /** Verified marketplace customer email for order/status notifications; only present in local order flows. */
+  customerEmail?: string;
   /** Provider-sourced state from signed webhooks; verification only, never a rider assignment claim. */
   courierStatus?: string; courierTrackingId?: string; courierUpdatedAt?: string | null;
   /** Explicit, verifiable delivery facts. Kitchen status alone never implies pickup or delivery. */
   delivery?: OrderDelivery;
   allowedActions?: DeliveryAction[];
   fulfilmentChannel?: FulfilmentChannel;
+  /**
+   * Paired only. True when Savour Rider owns pickup and completion, so the
+   * Merchant must not offer the manual CONFIRM_PICKUP/CONFIRM_DELIVERY actions.
+   */
+  riderManaged?: boolean;
   paymentReference?: string; paymentUpdatedAt?: string | null;
 };
 export type SettlementStatus = "pending" | "paid" | "failed" | "reversed";
@@ -338,6 +354,40 @@ export type PublicOffer = {
   code: string; title: string; description: string; discountType: DiscountType;
   value: number; minOrder: number; maxDiscount: number | null;
   startsAt: string | null; endsAt: string | null;
+};
+
+/** Loyalty DTOs. Points are integers; money (`*Paise`) is always integer paise. */
+export type LoyaltyLedgerEntry = {
+  id: string;
+  kind: "earn" | "redeem" | "earn_reversal" | "adjustment";
+  points: number;
+  balanceAfter: number;
+  detail: string;
+  createdAt: string;
+};
+/** Token-scoped customer view. No member hash is ever returned to the browser. */
+export type LoyaltyCustomerView = {
+  available: boolean;
+  notice?: string;
+  program: LoyaltyProgram;
+  balance: number;
+  estimatedValuePaise: number;
+  lifetimeEarned: number;
+  lifetimeRedeemed: number;
+  ledger: LoyaltyLedgerEntry[];
+};
+export type LoyaltyMerchantView = {
+  available: boolean;
+  notice?: string;
+  program: LoyaltyProgram;
+  metrics: {
+    members: number;
+    outstandingPoints: number;
+    issued30d: number;
+    redeemed30d: number;
+    redemptionOrders30d: number;
+    estimatedValuePaise: number;
+  };
 };
 
 // Compliance Phase 3 DTOs. All amounts are paise and all timestamps are ISO strings.

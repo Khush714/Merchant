@@ -6,3 +6,7 @@ export * from "./orders.ts";
 export * from "./payments.ts";
 export * from "./finance.ts";
 export * from "./compliance.ts";
+export * from "./ops.ts";
+export * from "./referrals.ts";
+export * from "./loyalty.ts";
+export * from "./marketplace-customer.ts";

@@ -15,6 +15,9 @@ assert.deepEqual(valid.errors, [], "the documented production configuration must
 assert.ok(valid.ok);
 assert.ok(valid.warnings.some((line) => line.includes("Shared rate limiting")), "optional gaps are warnings, not errors");
 assert.ok(valid.warnings.some((line) => line.includes("Private compliance document storage")), "storage is an optional warning");
+assert.ok(valid.warnings.some((line) => line.includes("Email verification is not required in production")), "an ungated production deployment is flagged");
+assert.ok(valid.warnings.some((line) => line.includes("Event-driven auto-resolution is disabled")), "the auto-resolution kill switch is reported");
+assert.ok(valid.warnings.some((line) => line.includes("Savour Rider is not configured")), "optional Rider setup is visible");
 
 const ci = validateProductionConfig({
   ...required,
@@ -65,9 +68,64 @@ const configuredStorage = validateProductionConfig({
 });
 assert.deepEqual(configuredStorage.errors, []);
 assert.ok(!configuredStorage.warnings.some((line) => line.includes("Private compliance document storage")));
+const emailReady = validateProductionConfig({ ...required, RESEND_API_KEY: "re_test_key", EMAIL_FROM: "noreply@example.com" });
+assert.ok(!emailReady.warnings.some((line) => line.includes("Email verification is not required")), "email-ready production defaults to a verification gate");
 
 const halfDispatch = validateProductionConfig({ ...required, COURIER_DISPATCH_SECRET: "c".repeat(40) });
 assert.ok(halfDispatch.errors.some((line) => line.includes("COURIER_DISPATCH_URL and COURIER_DISPATCH_SECRET")));
+const riderSecret = "r".repeat(40);
+const riderMerchantSecret = "m".repeat(40);
+const configuredRider = validateProductionConfig({
+  ...required,
+  SAVOUR_RIDER_API_URL: "https://rider.example.com",
+  SAVOUR_RIDER_MARKETPLACE_WEBHOOK_SECRET: riderSecret,
+  SAVOUR_RIDER_MERCHANT_API_SECRET: riderMerchantSecret,
+});
+assert.deepEqual(configuredRider.errors, []);
+assert.ok(!configuredRider.warnings.some((line) => line.includes("Savour Rider is not configured")));
+const halfRider = validateProductionConfig({ ...required, SAVOUR_RIDER_API_URL: "https://rider.example.com" });
+assert.ok(halfRider.errors.some((line) => line.includes("SAVOUR_RIDER_MARKETPLACE_WEBHOOK_SECRET")));
+const reusedRiderSecrets = validateProductionConfig({
+  ...required,
+  SAVOUR_RIDER_API_URL: "https://rider.example.com",
+  SAVOUR_RIDER_MARKETPLACE_WEBHOOK_SECRET: riderSecret,
+  SAVOUR_RIDER_MERCHANT_API_SECRET: riderSecret,
+});
+assert.ok(reusedRiderSecrets.errors.some((line) => line.includes("secrets must differ")));
+const reusedMerchantSecret = validateProductionConfig({
+  ...required,
+  SAVOUR_RIDER_API_URL: "https://rider.example.com",
+  SAVOUR_RIDER_MARKETPLACE_WEBHOOK_SECRET: required.MERCHANT_APP_INTEGRATION_SECRET,
+  SAVOUR_RIDER_MERCHANT_API_SECRET: riderMerchantSecret,
+});
+assert.ok(reusedMerchantSecret.errors.some((line) => line.includes("must differ from MERCHANT_APP_INTEGRATION_SECRET")));
+
+const autoSecret = "e".repeat(48);
+const cronSecret = "f".repeat(48);
+const autoEnabled = validateProductionConfig({ ...required, AUTO_RESOLVE_ENABLED: "true", AUTO_RESOLVE_WEBHOOK_SECRET: autoSecret, CRON_SECRET: cronSecret });
+assert.deepEqual(autoEnabled.errors, []);
+assert.ok(!autoEnabled.warnings.some((line) => line.includes("Event-driven auto-resolution is disabled")));
+const autoDryRun = validateProductionConfig({ ...required, AUTO_RESOLVE_ENABLED: "true", AUTO_RESOLVE_WEBHOOK_SECRET: autoSecret, CRON_SECRET: cronSecret, AUTO_RESOLVE_DRY_RUN: "true" });
+assert.ok(autoDryRun.warnings.some((line) => line.includes("dry-run mode")));
+const autoMissingSecret = validateProductionConfig({ ...required, AUTO_RESOLVE_ENABLED: "true", CRON_SECRET: cronSecret });
+assert.ok(autoMissingSecret.errors.some((line) => line.includes("AUTO_RESOLVE_WEBHOOK_SECRET is required")));
+const autoMissingCron = validateProductionConfig({ ...required, AUTO_RESOLVE_ENABLED: "true", AUTO_RESOLVE_WEBHOOK_SECRET: autoSecret });
+assert.ok(autoMissingCron.errors.some((line) => line.includes("CRON_SECRET is required")));
+const autoShortSecret = validateProductionConfig({ ...required, AUTO_RESOLVE_WEBHOOK_SECRET: "short" });
+assert.ok(autoShortSecret.errors.some((line) => line.includes("AUTO_RESOLVE_WEBHOOK_SECRET must contain at least 32")));
+const autoReusedSecret = validateProductionConfig({ ...required, AUTO_RESOLVE_WEBHOOK_SECRET: required.MERCHANT_APP_INTEGRATION_SECRET });
+assert.ok(autoReusedSecret.errors.some((line) => line.includes("must differ from other integration secrets")));
+const autoBadFlag = validateProductionConfig({ ...required, AUTO_RESOLVE_ENABLED: "yes" });
+assert.ok(autoBadFlag.errors.some((line) => line.includes("AUTO_RESOLVE_ENABLED must be true or false")));
+const autoBadDryRun = validateProductionConfig({ ...required, AUTO_RESOLVE_DRY_RUN: "1" });
+assert.ok(autoBadDryRun.errors.some((line) => line.includes("AUTO_RESOLVE_DRY_RUN must be true or false")));
+const shortCron = validateProductionConfig({ ...required, CRON_SECRET: "short" });
+assert.ok(shortCron.errors.some((line) => line.includes("CRON_SECRET must contain at least 32")));
+const reusedCron = validateProductionConfig({ ...required, AUTO_RESOLVE_WEBHOOK_SECRET: autoSecret, CRON_SECRET: autoSecret });
+assert.ok(reusedCron.errors.some((line) => line.includes("CRON_SECRET must differ from AUTO_RESOLVE_WEBHOOK_SECRET")));
+const adminToken = "ci-only-admin-token-0123456789";
+const reusedAdminSecret = validateProductionConfig({ ...required, MARKETPLACE_ADMIN_TOKEN: adminToken, AUTO_RESOLVE_WEBHOOK_SECRET: adminToken });
+assert.ok(reusedAdminSecret.errors.some((line) => line.includes("must differ from other integration secrets")));
 
 const badHeader = validateProductionConfig({ ...required, TRUSTED_PROXY_IP_HEADER: "x fake header" });
 assert.ok(badHeader.errors.some((line) => line.includes("TRUSTED_PROXY_IP_HEADER")));

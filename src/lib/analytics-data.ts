@@ -33,6 +33,7 @@ export async function loadAdvancedAnalytics(
     paymentStatus: orders.paymentStatus,
     total: orders.total,
     discount: orders.discount,
+    loyaltyDiscount: orders.loyaltyDiscount,
     offerCode: orders.offerCode,
   }).from(orders).where(and(...filters));
 

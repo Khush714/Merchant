@@ -30,6 +30,15 @@ assert.deepEqual(report.payments.map((row) => row.label), ["Paid", "Failed", "Un
 assert.equal(report.payments[0].grossSales, 30_000);
 assert.deepEqual(report.offers, [{ code: "SAVE", redemptions: 2, discountGiven: 2_000, grossSales: 80_000 }]);
 
+// Loyalty redemptions appear in total discounts without being misattributed to an offer.
+const withLoyalty = buildAdvancedAnalytics(
+  rows.map((row) => ({ ...row, loyaltyDiscount: row.status === "completed" ? 500 : 0 })),
+  range, summary,
+);
+assert.equal(withLoyalty.kpis.discountsGiven, 3_000);
+assert.equal(withLoyalty.offers[0].discountGiven, 2_000);
+assert.equal(withLoyalty.daily[1].discounts, 2_500);
+
 const empty = buildAdvancedAnalytics([], range, { ...summary, grossSales: 0, completedOrders: 0 });
 assert.deepEqual(empty.kpis, { ordersPlaced: 0, completionRate: 0, discountsGiven: 0, failedPayments: 0 });
 assert.equal(empty.daily.length, 0);

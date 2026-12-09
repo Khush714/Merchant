@@ -51,7 +51,7 @@ async function runSync(businessId: string, options: { force?: boolean; minInterv
     try {
       payload = await marketplaceFetch(businessId, `/api/integration/merchant/settlements?page=${page}`, { signal: AbortSignal.timeout(10_000) });
     } catch (error) {
-      logError("settlement.fetch_failed", error, { page });
+      logError("settlement.fetch_failed", error, { businessId, page });
       throw error;
     }
 
@@ -61,7 +61,7 @@ async function runSync(businessId: string, options: { force?: boolean; minInterv
       mergePage(all, parsed.rows);
       hasMore = parsed.hasMore;
     } catch (error) {
-      logError("settlement.invalid_payload", error, { page });
+      logError("settlement.invalid_payload", error, { businessId, page });
       throw new ApiError(error instanceof SettlementPayloadError ? error.message : "Marketplace returned invalid settlement records.", 502);
     }
 

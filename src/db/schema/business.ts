@@ -36,6 +36,8 @@ export const businesses = pgTable("businesses", {
   dayParts: jsonb("day_parts").$type<DayPart[]>().notNull().default([]),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  /** Monotonically increasing counter bumped on every order change for cheap change detection. */
+  version: integer("version").notNull().default(0),
 }, (table) => [
   index("businesses_public_idx").on(table.approvalStatus, table.isOpen),
   index("businesses_owner_idx").on(table.ownerId),

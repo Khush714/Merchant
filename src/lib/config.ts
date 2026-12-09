@@ -132,10 +132,76 @@ export function validateProductionConfig(env: NodeJS.ProcessEnv = process.env, o
     if (dispatchSecret.length < MIN_SECRET) errors.push("COURIER_DISPATCH_SECRET must contain at least 32 characters.");
   } else warnings.push("Outbound courier dispatch is not configured; handoff stays manual.");
 
+  const riderUrl = value(env, "SAVOUR_RIDER_API_URL");
+  const riderMarketplaceSecret = value(env, "SAVOUR_RIDER_MARKETPLACE_WEBHOOK_SECRET");
+  const riderMerchantSecret = value(env, "SAVOUR_RIDER_MERCHANT_API_SECRET");
+  const riderValues = [riderUrl, riderMarketplaceSecret, riderMerchantSecret];
+  if (riderValues.some(Boolean)) {
+    if (!riderUrl) errors.push("SAVOUR_RIDER_API_URL is required when the Savour Rider integration is configured.");
+    if (!riderMarketplaceSecret) errors.push("SAVOUR_RIDER_MARKETPLACE_WEBHOOK_SECRET is required for Rider delivery requests.");
+    if (!riderMerchantSecret) errors.push("SAVOUR_RIDER_MERCHANT_API_SECRET is required for Rider ready handshakes.");
+    if (riderUrl) {
+      const rider = httpUrl(riderUrl, "SAVOUR_RIDER_API_URL", production, errors);
+      if (rider && (rider.pathname !== "/" || rider.search || rider.hash)) errors.push("SAVOUR_RIDER_API_URL must be a bare origin without a path.");
+    }
+    if (riderMarketplaceSecret && riderMarketplaceSecret.length < MIN_SECRET) errors.push("SAVOUR_RIDER_MARKETPLACE_WEBHOOK_SECRET must contain at least 32 characters.");
+    if (riderMerchantSecret && riderMerchantSecret.length < MIN_SECRET) errors.push("SAVOUR_RIDER_MERCHANT_API_SECRET must contain at least 32 characters.");
+    if (riderMarketplaceSecret && riderMarketplaceSecret === riderMerchantSecret) errors.push("Savour Rider marketplace and merchant secrets must differ.");
+    for (const [secretName, secret] of [
+      ["SAVOUR_RIDER_MARKETPLACE_WEBHOOK_SECRET", riderMarketplaceSecret],
+      ["SAVOUR_RIDER_MERCHANT_API_SECRET", riderMerchantSecret],
+    ]) {
+      for (const otherName of ["MERCHANT_APP_INTEGRATION_SECRET", "COURIER_WEBHOOK_SECRET", "PAYMENT_WEBHOOK_SECRET", "COURIER_DISPATCH_SECRET"]) {
+        if (secret && secret === value(env, otherName)) errors.push(`${secretName} must differ from ${otherName}.`);
+      }
+    }
+  } else warnings.push("Savour Rider is not configured; ready delivery orders will not be sent to rider dispatch.");
+
   for (const key of ["COURIER_WEBHOOK_SECRET", "PAYMENT_WEBHOOK_SECRET"] as const) {
     const secret = value(env, key);
     if (secret && secret.length < MIN_SECRET) errors.push(`${key} must contain at least 32 characters.`);
     if (!secret) warnings.push(`${key} is not configured; signed webhook endpoints return 503.`);
+  }
+
+  // Auto-resolution is off unless explicitly enabled. A separate secret keeps a
+  // provider webhook compromise from becoming a remediation trigger.
+  const autoResolveEnabled = value(env, "AUTO_RESOLVE_ENABLED").toLowerCase();
+  if (autoResolveEnabled && !["true", "false"].includes(autoResolveEnabled)) {
+    errors.push("AUTO_RESOLVE_ENABLED must be true or false.");
+  }
+  const autoResolveDryRun = value(env, "AUTO_RESOLVE_DRY_RUN").toLowerCase();
+  if (autoResolveDryRun && !["true", "false"].includes(autoResolveDryRun)) {
+    errors.push("AUTO_RESOLVE_DRY_RUN must be true or false.");
+  }
+  const autoResolveSecret = value(env, "AUTO_RESOLVE_WEBHOOK_SECRET");
+  if (autoResolveSecret && autoResolveSecret.length < MIN_SECRET) {
+    errors.push("AUTO_RESOLVE_WEBHOOK_SECRET must contain at least 32 characters.");
+  }
+  const cronSecret = value(env, "CRON_SECRET");
+  if (cronSecret && cronSecret.length < MIN_SECRET) errors.push("CRON_SECRET must contain at least 32 characters.");
+  const serviceSecretKeys = [
+    "MERCHANT_APP_INTEGRATION_SECRET", "MERCHANT_APP_TOKEN_ENCRYPTION_KEY", "MARKETPLACE_ADMIN_TOKEN",
+    "COURIER_WEBHOOK_SECRET", "PAYMENT_WEBHOOK_SECRET", "COURIER_DISPATCH_SECRET",
+    "SAVOUR_RIDER_MARKETPLACE_WEBHOOK_SECRET", "SAVOUR_RIDER_MERCHANT_API_SECRET",
+    "SUPABASE_SERVICE_ROLE_KEY", "RAZORPAY_KEY_SECRET", "RESEND_API_KEY",
+  ] as const;
+  if (autoResolveSecret) {
+    for (const key of serviceSecretKeys) {
+      if (autoResolveSecret === value(env, key)) errors.push("AUTO_RESOLVE_WEBHOOK_SECRET must differ from other integration secrets.");
+    }
+  }
+  if (cronSecret) {
+    if (autoResolveSecret && cronSecret === autoResolveSecret) errors.push("CRON_SECRET must differ from AUTO_RESOLVE_WEBHOOK_SECRET.");
+    for (const key of serviceSecretKeys) {
+      if (cronSecret === value(env, key)) errors.push("CRON_SECRET must differ from other integration secrets.");
+    }
+  }
+  if (autoResolveEnabled === "true") {
+    if (!autoResolveSecret) errors.push("AUTO_RESOLVE_WEBHOOK_SECRET is required when AUTO_RESOLVE_ENABLED=true.");
+    if (!cronSecret) errors.push("CRON_SECRET is required when AUTO_RESOLVE_ENABLED=true so Vercel Cron can authenticate the retry tick.");
+    if (autoResolveDryRun === "true") warnings.push("Auto-resolution is enabled in dry-run mode; playbooks will not act.");
+  } else {
+    warnings.push("Event-driven auto-resolution is disabled; known errors require manual action.");
   }
 
   // Payment gateway credentials are optional because paired outlets pay through Marketplace.
@@ -159,6 +225,10 @@ export function validateProductionConfig(env: NodeJS.ProcessEnv = process.env, o
   const emailFrom = value(env, "EMAIL_FROM");
   if (Boolean(emailKey) !== Boolean(emailFrom)) warnings.push("RESEND_API_KEY and EMAIL_FROM should be set together.");
   if (!emailKey) warnings.push("Transactional email is not configured; account emails are skipped.");
+
+  const verification = value(env, "REQUIRE_EMAIL_VERIFICATION").toLowerCase();
+  const gateOn = verification === "true" || (!verification && production && Boolean(emailKey && emailFrom));
+  if (production && !gateOn) warnings.push("Email verification is not required in production; unverified accounts can use merchant APIs.");
 
   return { ok: errors.length === 0, errors, warnings };
 }
