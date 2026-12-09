@@ -1,3 +1,4 @@
+import type { Business, BusinessType } from "@/lib/types";
 import { cookies } from "next/headers";
 import { db } from "@/db";
 import { businesses, orders, sessions, staffMembers, users } from "@/db/schema";
@@ -144,7 +145,7 @@ async function listingFor(userId: string, activeBusinessId: string | null = null
     };
   }));
   const business = active
-    ? { ...active.business, type: active.business.type as "restaurant" | "vendor", approvalStatus: options.find((option) => option.id === active.business.id)?.linked ? "approved" : active.business.approvalStatus }
+    ? { ...active.business, type: active.business.type as BusinessType, approvalStatus: (options.find((option) => option.id === active.business.id)?.linked ? "approved" : active.business.approvalStatus) as Business["approvalStatus"], closureUntil: active.business.closureUntil?.toISOString() ?? null, createdAt: active.business.createdAt.toISOString(), updatedAt: active.business.updatedAt.toISOString() }
     : null;
   return { business, role: active?.role ?? null, businesses: options };
 }
@@ -159,9 +160,10 @@ type BusinessOption = {
   linked: boolean;
 };
 
+
 export type InitialData = {
   user: { id: string; email: string; emailVerified: boolean } | null;
-  business: typeof businesses.$inferSelect | null;
+  business: Business | null;
   role: AppRole | null;
   businesses: BusinessOption[];
   verificationRequired: boolean;

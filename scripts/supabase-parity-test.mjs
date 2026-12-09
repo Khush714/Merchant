@@ -45,6 +45,7 @@ const PAIRS = [
   ["0026_referral_engine", "20261203000000_referral_engine"],
   ["0027_marketplace_customer_auth", "20261204000000_marketplace_customer_auth"],
   ["0028_savour_rider_delivery", "20261204100000_savour_rider_delivery"],
+  ["0029_savour_rider_jobs", "20261204110000_savour_rider_jobs"],
 ];
 
 // Supabase only: a superseded OAuth experiment that the next bridge migration drops.
