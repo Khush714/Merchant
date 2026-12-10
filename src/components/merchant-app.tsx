@@ -745,13 +745,32 @@ export default function MerchantApp() {
 
   async function handleOrderAction(order: Order, action: OrderAction) {
     if (actionBusyRef.current.has(order.id)) return;
-    // These actions need one extra, bounded input; the modal keeps the same key for retries.
-    if (action === "ACCEPT" || action === "REJECT" || action === "CANCEL" || action === "RECORD_BOOKING") {
+
+    // Accept immediately with a default 25-minute preparation estimate.
+    // The shared workflow handles optimistic updates, idempotency and rollback.
+    if (action === "ACCEPT") {
+      try {
+        await runOrderAction(order, action, {
+          prepMinutes: 25,
+          idempotencyKey: newIdempotencyKey(),
+        });
+      } catch (error) {
+        setToast(error instanceof Error ? error.message : "Could not accept order.");
+      }
+      return;
+    }
+
+    // These actions still require additional input.
+    if (action === "REJECT" || action === "CANCEL" || action === "RECORD_BOOKING") {
       setDecision({ order, action, idempotencyKey: newIdempotencyKey() });
       return;
     }
-    try { await runOrderAction(order, action, { idempotencyKey: newIdempotencyKey() }); }
-    catch (error) { setToast(error instanceof Error ? error.message : "Could not update order."); }
+
+    try {
+      await runOrderAction(order, action, { idempotencyKey: newIdempotencyKey() });
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Could not update order.");
+    }
   }
 
   async function saveMenu(input: MenuInput, id?: string) {
