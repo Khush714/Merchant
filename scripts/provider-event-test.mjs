@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { nextProviderDeliveryState } from "../src/lib/delivery-workflow.ts";
 import {
   parseProviderEvent, ProviderEventError, signatureHeader, verifyProviderSignature,
 } from "../src/lib/provider-events.ts";
@@ -107,3 +108,15 @@ const multibyte = countedBody(["é".repeat(LIMIT / 2 + 1)]);
 await assert.rejects(() => readBoundedText(multibyte.source, LIMIT), BodyLimitError);
 
 console.log("PASS: provider event validation, raw-body HMAC, and bounded body reads");
+// Verified delivery facts only: assignment and legacy movement are never delivery claims.
+assert.equal(nextProviderDeliveryState("BOOKING_RECORDED", "assigned"), null);
+assert.equal(nextProviderDeliveryState("BOOKING_RECORDED", "out_for_delivery"), null);
+assert.equal(nextProviderDeliveryState("BOOKING_RECORDED", "picked_up"), "PICKED_UP");
+assert.equal(nextProviderDeliveryState("PICKED_UP", "delivered"), "DELIVERED");
+assert.equal(nextProviderDeliveryState("NOT_STARTED", "delivered"), null, "bare delivery must not infer pickup");
+assert.equal(nextProviderDeliveryState("PICKED_UP", "failed"), "FAILED");
+assert.equal(nextProviderDeliveryState("DELIVERED", "picked_up"), null, "terminal delivery state is stable");
+// Paired 409 rejection is enforced in the service before parsing/dedupe; the integration
+// suite asserts it with a paired business and a signed courier event.
+
+console.log("PASS: provider event validation, verified delivery mapping and raw-body HMAC signatures");

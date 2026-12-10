@@ -1,4 +1,7 @@
 import type { AppRole, StaffRole } from "@/lib/roles";
+import type { DeliveryAction, FulfilmentChannel, OrderDelivery } from "@/lib/delivery-workflow";
+
+export type { DeliveryAction, DeliveryEvent, DeliveryState, FulfilmentChannel, OrderDelivery } from "@/lib/delivery-workflow";
 import type { PaymentState } from "@/lib/payment-state";
 import type { DayPart, DeliveryZone, ServicePoint, WeeklyDayHours } from "@/lib/service-config";
 
@@ -36,14 +39,14 @@ export type StaffMember = {
   status: "active" | "removed"; createdAt: string; updatedAt: string;
 };
 export type MenuModifierOption = {
-  id: string; name: string; priceCents: number; isVeg: boolean; available: boolean; posSynced: boolean;
+  id: string; externalId?: string; name: string; priceCents: number; isVeg: boolean; available: boolean; posSynced: boolean;
 };
 export type MenuModifierGroup = {
-  id: string; name: string; minSelect: number; maxSelect: number; isActive: boolean;
+  id: string; externalId?: string; name: string; minSelect: number; maxSelect: number; isActive: boolean;
   options: MenuModifierOption[]; itemCount?: number; posSynced: boolean;
 };
 export type MenuItem = {
-  id: string; businessId: string; name: string; description: string; price: number; category: string;
+  id: string; businessId: string; externalId?: string; name: string; description: string; price: number; category: string;
   imageUrl: string; dietary: string; available: boolean; archived: boolean;
   /** Null means untracked; zero is sold out. Paired items take this from Marketplace. */
   stockQuantity: number | null;
@@ -53,14 +56,20 @@ export type MenuItem = {
 export type OrderItem = { id: string; name: string; quantity: number; unitPrice: number; lineTotal?: number; modifiers?: { name: string; quantity: number; priceCents: number }[] };
 export type Order = {
   id: string; orderNumber: number; businessId: string; customerName: string; customerNote: string;
+  /** Paired-only pass-through from Marketplace; local/unpaired orders may omit it. Display and copy only. */
+  customerPhone?: string;
   total: number; status: OrderStatus; fulfilment: "pickup" | "delivery"; deliveryAddress: string; paymentStatus: string;
   paymentMethod: string; prepMinutes: number | null; rejectionReason: string; createdAt: string;
   updatedAt: string; items: OrderItem[];
   rating: number | null; review: string; feedbackAt: string | null;
   merchantResponse: string; merchantRespondedAt: string | null;
   offerId: string | null; offerCode: string; discount: number;
-  /** Provider-sourced state from signed webhooks; absent for demo and unpaired orders until an event arrives. */
+  /** Provider-sourced state from signed webhooks; verification only, never a rider assignment claim. */
   courierStatus?: string; courierTrackingId?: string; courierUpdatedAt?: string | null;
+  /** Explicit, verifiable delivery facts. Kitchen status alone never implies pickup or delivery. */
+  delivery?: OrderDelivery;
+  allowedActions?: DeliveryAction[];
+  fulfilmentChannel?: FulfilmentChannel;
   paymentReference?: string; paymentUpdatedAt?: string | null;
 };
 export type SettlementStatus = "pending" | "paid" | "failed" | "reversed";
@@ -164,6 +173,27 @@ export type SettlementLineRecord = MoneyBreakdown & {
   orderNumber: string;
   source: string;
   createdAt: string;
+  lineVersion?: string;
+  feeScheduleId?: string | null;
+  sourceUpdatedAt?: string | null;
+  rebuiltAt?: string | null;
+  expectedNetPaise?: number;
+  matchesAuthoritative?: boolean;
+};
+
+/** Frozen line amounts embedded in a generated statement. */
+export type SettlementLineSnapshot = SettlementLineRecord & {
+  lineVersion: string;
+  feeScheduleId: string | null;
+  sourceUpdatedAt: string | null;
+  rebuiltAt: string | null;
+};
+
+export type SettlementLinePage = {
+  lines: SettlementLineRecord[];
+  count: number;
+  hasMore: boolean;
+  nextCursor: string | null;
 };
 
 export type StatementRecord = MoneyBreakdown & {
@@ -523,4 +553,6 @@ export type ComplianceInput = {
   fssaiExpiresAt?: string | null;
 };
 
-export const money = (amount: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: amount % 100 ? 2 : 0 }).format(amount / 100);
+const moneyWholeRupees = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
+const moneyPaiseRupees = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 });
+export const money = (amount: number) => (amount % 100 ? moneyPaiseRupees : moneyWholeRupees).format(amount / 100);

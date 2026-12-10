@@ -11,6 +11,7 @@ import {
   parseRemoteMenuModifierGroups,
   parseRemoteOk,
 } from "@/lib/marketplace-bridge";
+import { bumpLocalMenuRevision } from "@/lib/menu-import";
 import { ApiError, BODY_LIMITS, fail, readJson, requireBusiness, sameOrigin, textValue } from "@/lib/server";
 
 export const dynamic = "force-dynamic";
@@ -62,7 +63,9 @@ export async function GET(request: NextRequest) {
     if (await getMarketplaceLink(business.id)) {
       const remote = await marketplaceFetch(business.id, "/api/integration/merchant/menu/items");
       const payload = parseMarketplaceResponse(remote, (body) => ({
-        items: parseRemoteMenuItems(body, business.id),
+        // Marketplace keeps archived rows for history/revision audits; the menu
+        // workspace must show only the live replacement, like the local branch.
+        items: parseRemoteMenuItems(body, business.id).filter((item) => !item.archived),
         modifierGroups: parseRemoteMenuModifierGroups(body),
       }));
       return NextResponse.json(payload, { headers: { "Cache-Control": "no-store" } });
@@ -90,6 +93,7 @@ export async function POST(request: NextRequest) {
       price: parsed.price, dietary: parsed.dietary, stockQuantity: parsed.stockQuantity, businessId: business.id,
     }).returning();
     await setLocalLinks(business.id, item.id, parsed.modifierGroupIds);
+    await bumpLocalMenuRevision(business.id);
     return NextResponse.json({ item: await localItem(item, parsed.modifierGroupIds.map((modifierGroupId) => ({ menuItemId: item.id, modifierGroupId }))) }, { status: 201 });
   } catch (error) { return fail(error, request); }
 }
@@ -114,6 +118,7 @@ export async function PATCH(request: NextRequest) {
       const ids = body.modifierGroupIds.map(String);
       if (ids.length > 50 || ids.some((id) => !uuid.test(id))) throw new ApiError("Invalid modifier groups.");
       await setLocalLinks(business.id, body.id, ids);
+      await bumpLocalMenuRevision(business.id);
       return NextResponse.json({ item: await localItem(existing, ids.map((modifierGroupId) => ({ menuItemId: existing.id, modifierGroupId }))) });
     }
     const changes = body.action === "availability"
@@ -129,6 +134,7 @@ export async function PATCH(request: NextRequest) {
     if (parsed) await setLocalLinks(business.id, item.id, parsed.modifierGroupIds);
     const links = await db.select({ menuItemId: menuItemModifierGroups.menuItemId, modifierGroupId: menuItemModifierGroups.modifierGroupId })
       .from(menuItemModifierGroups).where(eq(menuItemModifierGroups.menuItemId, item.id));
+    await bumpLocalMenuRevision(business.id);
     return NextResponse.json({ item: await localItem(item, links) });
   } catch (error) { return fail(error, request); }
 }
@@ -144,6 +150,7 @@ export async function DELETE(request: NextRequest) {
     if (typeof body.id !== "string" || !uuid.test(body.id)) throw new ApiError("Invalid item.");
     const [item] = await db.update(menuItems).set({ archived: true, available: false, updatedAt: new Date() }).where(and(eq(menuItems.id, body.id), eq(menuItems.businessId, business.id), eq(menuItems.archived, false))).returning();
     if (!item) throw new ApiError("Item not found.", 404);
+    await bumpLocalMenuRevision(business.id);
     return NextResponse.json({ ok: true });
   } catch (error) { return fail(error, request); }
 }

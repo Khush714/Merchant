@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { businesses, businessMarketplaceLinks, menuItems, offers, orderEvents, orderItems, orders } from "@/db/schema";
+import { closedNotice, closureState } from "@/lib/closure";
 import { feedbackDto } from "@/lib/feedback";
 import { calculateDiscount, isOfferLive, publicOfferDto } from "@/lib/offers";
 import { menuForDayPart, parseDeliveryPoint, withinServiceArea } from "@/lib/service-config";
@@ -9,6 +10,23 @@ import { ApiError, BODY_LIMITS, fail, rateLimit, readJson, sameOrigin, sha256, t
 
 export const dynamic = "force-dynamic";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * A closed or out-of-hours listing stays discoverable but becomes offline.
+ * Checkout is the enforcement point; these flags only drive the customer badge.
+ */
+function storefrontStatus(business: typeof businesses.$inferSelect, now = new Date()) {
+  const withinHours = withinOperatingHours(business, now);
+  const closure = closureState(business, now);
+  const accepting = withinHours && !closure.closed;
+  return {
+    accepting,
+    status: accepting ? "open" : "offline",
+    notice: withinHours ? closedNotice(closure) : "Outside operating hours. Check back during scheduled hours.",
+    reopensAt: closure.source === "pause" ? closure.until : null,
+  };
+}
+
 export async function GET(request: NextRequest) {
   try {
     await rateLimit(request, "marketplace-read", 120);
@@ -23,9 +41,10 @@ export async function GET(request: NextRequest) {
     }
     if (businessId) {
       if (!uuid.test(businessId)) throw new ApiError("Business not found.", 404);
-      const [business] = await db.select().from(businesses).where(and(eq(businesses.id, businessId), eq(businesses.approvalStatus, "approved"), eq(businesses.isOpen, true))).limit(1);
+      const [business] = await db.select().from(businesses).where(and(eq(businesses.id, businessId), eq(businesses.approvalStatus, "approved"))).limit(1);
       const now = new Date();
-      if (!business || !withinOperatingHours(business, now)) throw new ApiError("This business is not currently accepting orders.", 404);
+      if (!business) throw new ApiError("Business not found.", 404);
+      const status = storefrontStatus(business, now);
       const allItems = await db.select().from(menuItems).where(and(eq(menuItems.businessId, business.id), eq(menuItems.available, true), eq(menuItems.archived, false))).orderBy(asc(menuItems.category), asc(menuItems.name)).limit(500);
       const { items, dayPart } = menuForDayPart(allItems, business, now);
       const rows = await db.select({ offer: offers, redemptions: sql<number>`count(${orders.id})::int` })
@@ -34,10 +53,11 @@ export async function GET(request: NextRequest) {
         .where(and(eq(offers.businessId, business.id), eq(offers.active, true), eq(offers.archived, false)))
         .groupBy(offers.id).orderBy(asc(offers.createdAt)).limit(50);
       const visibleOffers = rows.filter((row) => isOfferLive(row.offer) && (row.offer.usageLimit === null || row.redemptions < row.offer.usageLimit)).map((row) => publicOfferDto(row.offer));
-      return NextResponse.json({ business: { id: business.id, name: business.name, category: business.category, address: business.address, pickupEnabled: business.pickupEnabled, deliveryEnabled: business.deliveryEnabled, dayPart: dayPart ? { id: dayPart.id, name: dayPart.name, opensAt: dayPart.opensAt, closesAt: dayPart.closesAt } : null }, items, offers: visibleOffers });
+      return NextResponse.json({ business: { id: business.id, name: business.name, category: business.category, address: business.address, pickupEnabled: business.pickupEnabled, deliveryEnabled: business.deliveryEnabled, dayPart: dayPart ? { id: dayPart.id, name: dayPart.name, opensAt: dayPart.opensAt, closesAt: dayPart.closesAt } : null, ...status }, items, offers: visibleOffers });
     }
-    const rows = await db.select().from(businesses).where(and(eq(businesses.approvalStatus, "approved"), eq(businesses.isOpen, true))).orderBy(asc(businesses.name)).limit(100);
-    return NextResponse.json({ businesses: rows.filter((business) => withinOperatingHours(business)).map((b) => ({ id: b.id, name: b.name, category: b.category, address: b.address, type: b.type })) });
+    const rows = await db.select().from(businesses).where(eq(businesses.approvalStatus, "approved")).orderBy(asc(businesses.name)).limit(100);
+    const now = new Date();
+    return NextResponse.json({ businesses: rows.map((b) => ({ id: b.id, name: b.name, category: b.category, address: b.address, type: b.type, ...storefrontStatus(b, now) })) });
   } catch (error) { return fail(error, request); }
 }
 export async function POST(request: NextRequest) {
@@ -65,7 +85,8 @@ export async function POST(request: NextRequest) {
         if (existing.requestHash !== requestHash) throw new ApiError("This order key was already used for a different order.", 409);
         return existing;
       }
-      if (business.approvalStatus !== "approved" || !business.isOpen || !withinOperatingHours(business, now)) throw new ApiError("This business is not currently accepting orders.", 409);
+      const status = storefrontStatus(business, now);
+      if (business.approvalStatus !== "approved" || !status.accepting) throw new ApiError(status.notice || "This business is not currently accepting orders.", 409);
       if ((fulfilment === "pickup" && !business.pickupEnabled) || (fulfilment === "delivery" && !business.deliveryEnabled)) throw new ApiError("This fulfilment method is not available.", 409);
       if (fulfilment === "delivery" && deliveryPoint) {
         const area = withinServiceArea(deliveryPoint, business);

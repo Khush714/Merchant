@@ -1,0 +1,7 @@
+﻿recordType,externalId,name,groupExternalId,category,description,pricePaise,dietary,available,stockQuantity,imageUrl,modifierGroupKeys,groupName,minSelect,maxSelect,isActive,optionExternalId,optionName,optionPricePaise,optionIsVeg,optionAvailable
+item,ITEM-001,Masala Dosa,,Main,Crisp dosa with potato filling,18000,veg,true,,https://example.com/dosa.jpg,SIZE,,,,,,,,,
+item,ITEM-002,Chicken Biryani,,Main,Hyderabadi style,26000,nonveg,true,25,,SPICE,,,,,,,,,
+modifierGroup,SIZE,Size,,,,,,,,,,Size,1,1,true,,,,,
+modifierOption,SIZE-M,Medium,SIZE,,,,,,,,,,,,,SIZE-M,Medium,0,true,true
+modifierGroup,SPICE,Spice level,,,,,,,,,,Spice level,0,1,true,,,,,
+modifierOption,SPICE-MILD,Mild,SPICE,,,,,,,,,,,,,SPICE-MILD,Mild,0,true,true

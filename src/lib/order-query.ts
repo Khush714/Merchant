@@ -1,3 +1,4 @@
+import { localStatusToMarketplace } from "./delivery-workflow.ts";
 import type { Order } from "@/lib/types";
 
 /**
@@ -24,6 +25,20 @@ export function buildOrderQuery(page: string, filter: string, orderPage: number,
 
 export function orderQueryKey(query: OrderQuery): string {
   return `${query.status}|${query.page}|${query.search}|${query.from}|${query.to}`;
+}
+
+/**
+ * Read-only tab filters map to Marketplace statuses. Legacy out_for_delivery is
+ * display-only for actions, but the upstream inbox still lists it by its
+ * canonical uppercase status.
+ */
+export function remoteOrderStatusFilter(status: string): string {
+  if (status === "feedback") return "all";
+  if (status === "new") return "PLACED";
+  if (status === "cancelled") return "cancelled";
+  if (status === "active" || status === "all") return status;
+  if (status === "out_for_delivery") return "OUT_FOR_DELIVERY";
+  return localStatusToMarketplace(status) ?? status;
 }
 
 export function orderParams(query: OrderQuery): URLSearchParams {

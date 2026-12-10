@@ -1,12 +1,13 @@
 import "server-only";
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { businessMarketplaceLinks } from "@/db/schema";
 import { MARKETPLACE_LINK_INVALID } from "@/lib/marketplace-link-status";
-import { MarketplacePayloadError, parseRemotePairing } from "@/lib/marketplace-payload";
+import { MarketplacePayloadError, parseRemoteOrderAction, parseRemotePairing } from "@/lib/marketplace-payload";
 import { ApiError } from "@/lib/server";
+import { marketplaceScopeHeaders, type MarketplaceScope } from "@/lib/marketplace-scope";
 import { isLoopbackUrl } from "@/lib/urls";
 
 /** Paired route handlers share the pure parsers so every upstream response is checked. */
@@ -22,6 +23,7 @@ export {
   parseRemoteOffer,
   parseRemoteOffers,
   parseRemoteOk,
+  parseRemoteOrderAction,
   parseRemoteOrderMutation,
   parseRemoteOrders,
   parseRemoteRestaurantResponse,
@@ -61,6 +63,16 @@ export async function getMarketplaceLink(businessId: string) {
   return link ?? null;
 }
 
+export type MarketplaceLink = NonNullable<Awaited<ReturnType<typeof getMarketplaceLink>>>;
+
+/** Auth and list pages need every outlet's pairing state in one query, not one query per outlet. */
+export async function getMarketplaceLinks(businessIds: readonly string[]): Promise<Map<string, MarketplaceLink>> {
+  const ids = [...new Set(businessIds)];
+  if (!ids.length) return new Map();
+  const rows = await db.select().from(businessMarketplaceLinks).where(inArray(businessMarketplaceLinks.businessId, ids));
+  return new Map(rows.map((row) => [row.businessId, row]));
+}
+
 export function marketplaceApiBase(): string {
   const raw = (process.env.MARKETPLACE_API_URL ?? "").trim();
   if (!raw) throw new ApiError("Marketplace URL is not configured on the Merchant App.", 503);
@@ -72,18 +84,35 @@ export function marketplaceApiBase(): string {
   return url.toString().replace(/\/$/, "");
 }
 
-export async function marketplaceFetch<T = any>(businessId: string, path: string, init: RequestInit = {}): Promise<T> {
+export async function marketplaceFetch<T = any>(
+  businessId: string,
+  path: string,
+  init: RequestInit = {},
+  scope?: MarketplaceScope,
+): Promise<T> {
   const link = await getMarketplaceLink(businessId);
   if (!link) throw new ApiError("Connect this business to your Marketplace listing first.", 409);
   const token = decryptMarketplaceToken(link.accessTokenEncrypted);
   const base = marketplaceApiBase();
+  const target = new URL(path, `${base}/`);
   const headers = new Headers(init.headers);
   headers.set("Authorization", `Bearer ${token}`);
   headers.set("Accept", "application/json");
   if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  if (scope) {
+    const secret = (process.env.MERCHANT_APP_INTEGRATION_SECRET ?? "").trim();
+    if (secret.length < 32) throw new ApiError("Marketplace pairing secret is not configured on the Merchant App.", 503);
+    for (const [name, value] of Object.entries(marketplaceScopeHeaders({
+      secret,
+      businessId,
+      scope,
+      method: init.method ?? "GET",
+      path: target.pathname,
+    }))) headers.set(name, value);
+  }
   let response: Response;
   try {
-    response = await fetch(new URL(path, `${base}/`), { ...init, headers, cache: "no-store", signal: init.signal ?? AbortSignal.timeout(10_000) });
+    response = await fetch(target, { ...init, headers, cache: "no-store", signal: init.signal ?? AbortSignal.timeout(10_000) });
   } catch {
     throw new ApiError("Marketplace could not be reached. Your local workspace was not changed.", 502);
   }
@@ -98,9 +127,34 @@ export async function marketplaceFetch<T = any>(businessId: string, path: string
       throw new ApiError("Your Marketplace connection is no longer valid. Reconnect this business from Business settings → Marketplace connection.", 401, MARKETPLACE_LINK_INVALID);
     }
     const message = payload && typeof payload.error === "string" ? payload.error : "Marketplace request failed.";
-    throw new ApiError(message, response.status >= 500 ? 502 : response.status);
+    // Preserve upstream conflict codes so callers can distinguish a stale
+    // revision from an idempotency or duplicate-key conflict.
+    const code = payload && typeof payload.code === "string" ? payload.code : undefined;
+    throw new ApiError(message, response.status >= 500 ? 502 : response.status, code);
   }
   return payload as T;
+}
+
+/** One authenticated PATCH for every merchant order action. Auth, timeout and 401 handling stay in marketplaceFetch. */
+export async function marketplaceOrderAction(input: {
+  businessId: string;
+  payload: ReturnType<typeof import("@/lib/marketplace-payload").serializeOrderAction>;
+  fallback: {
+    id: string;
+    status?: import("@/lib/types").OrderStatus;
+    fulfilment?: "pickup" | "delivery";
+    fulfilmentChannel?: import("@/lib/delivery-workflow.ts").FulfilmentChannel;
+    addressText?: string;
+    /** Display-only pass-through; never becomes part of the Marketplace action payload. */
+    customerPhone?: string;
+  };
+}) {
+  const remote = await marketplaceFetch(input.businessId, "/api/integration/merchant/orders", {
+    method: "PATCH",
+    body: JSON.stringify(input.payload),
+    signal: AbortSignal.timeout(10_000),
+  });
+  return parseMarketplaceResponse(remote, (payload) => parseRemoteOrderAction(payload, input.fallback));
 }
 
 /** Every paired response goes through a pure parser; bad upstream shapes become a 502, never empty data. */

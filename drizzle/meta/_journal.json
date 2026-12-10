@@ -1,153 +1,202 @@
 {
-  "version": "7",
-  "dialect": "postgresql",
-  "entries": [
-    {
-      "idx": 0,
-      "version": "7",
-      "when": 1793077112475,
-      "tag": "0000_absent_ares",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "7",
-      "when": 1793078072653,
-      "tag": "0001_funny_legion",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "7",
-      "when": 1793180000000,
-      "tag": "0002_marketplace_link",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "7",
-      "when": 1794905725489,
-      "tag": "0003_unique_marketplace_restaurant",
-      "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "7",
-      "when": 1794907816191,
-      "tag": "0004_security_audit_log",
-      "breakpoints": true
-    },
-    {
-      "idx": 5,
-      "version": "7",
-      "when": 1794908898815,
-      "tag": "0005_email_account_tokens",
-      "breakpoints": true
-    },
-    {
-      "idx": 6,
-      "version": "7",
-      "when": 1794910574197,
-      "tag": "0006_settlement_sync",
-      "breakpoints": true
-    },
-    {
-      "idx": 7,
-      "version": "7",
-      "when": 1794914514858,
-      "tag": "0007_audit_reader",
-      "breakpoints": true
-    },
-    {
-      "idx": 8,
-      "version": "7",
-      "when": 1796000000000,
-      "tag": "0008_order_feedback",
-      "breakpoints": true
-    },
-    {
-      "idx": 9,
-      "version": "7",
-      "when": 1796100000000,
-      "tag": "0009_offers",
-      "breakpoints": true
-    },
-    {
-      "idx": 10,
-      "version": "7",
-      "when": 1796200000000,
-      "tag": "0010_staff_roles",
-      "breakpoints": true
-    },
-    {
-      "idx": 11,
-      "version": "7",
-      "when": 1796300000000,
-      "tag": "0011_provider_events",
-      "breakpoints": true
-    },
-    {
-      "idx": 12,
-      "version": "7",
-      "when": 1796400000000,
-      "tag": "0012_paired_table_rls",
-      "breakpoints": true
-    },
-    {
-      "idx": 13,
-      "version": "7",
-      "when": 1796500000000,
-      "tag": "0013_temporary_closure",
-      "breakpoints": true
-    },
-    {
-      "idx": 14,
-      "version": "7",
-      "when": 1796500000001,
-      "tag": "0014_menu_modifiers_stock",
-      "breakpoints": true
-    },
-    {
-      "idx": 15,
-      "version": "7",
-      "when": 1796500000002,
-      "tag": "0015_multi_outlet",
-      "breakpoints": true
-    },
-    {
-      "idx": 16,
-      "version": "7",
-      "when": 1796500000003,
-      "tag": "0016_service_config",
-      "breakpoints": true
-    },
-    {
-      "idx": 17,
-      "version": "7",
-      "when": 1796500000004,
-      "tag": "0017_supabase_rls",
-      "breakpoints": true
-    },
-    {
-      "idx": 18,
-      "version": "7",
-      "when": 1796500000005,
-      "tag": "0018_compliance_money_docs",
-      "breakpoints": true
-    },
-    {
-      "idx": 19,
-      "version": "7",
-      "when": 1795315200003,
-      "tag": "0019_payment_ledger",
-      "breakpoints": true
-    },
-    {
-      "idx": 20,
-      "version": "7",
-      "when": 1795315200004,
-      "tag": "0020_financial_operations",
-      "breakpoints": true
-    }
-  ]
+    "version":  "7",
+    "dialect":  "postgresql",
+    "entries":  [
+                    {
+                        "idx":  0,
+                        "version":  "7",
+                        "when":  1793077112475,
+                        "tag":  "0000_absent_ares",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  1,
+                        "version":  "7",
+                        "when":  1793078072653,
+                        "tag":  "0001_funny_legion",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  2,
+                        "version":  "7",
+                        "when":  1793180000000,
+                        "tag":  "0002_marketplace_link",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  3,
+                        "version":  "7",
+                        "when":  1794905725489,
+                        "tag":  "0003_unique_marketplace_restaurant",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  4,
+                        "version":  "7",
+                        "when":  1794907816191,
+                        "tag":  "0004_security_audit_log",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  5,
+                        "version":  "7",
+                        "when":  1794908898815,
+                        "tag":  "0005_email_account_tokens",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  6,
+                        "version":  "7",
+                        "when":  1794910574197,
+                        "tag":  "0006_settlement_sync",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  7,
+                        "version":  "7",
+                        "when":  1794914514858,
+                        "tag":  "0007_audit_reader",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  8,
+                        "version":  "7",
+                        "when":  1796000000000,
+                        "tag":  "0008_order_feedback",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  9,
+                        "version":  "7",
+                        "when":  1796100000000,
+                        "tag":  "0009_offers",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  10,
+                        "version":  "7",
+                        "when":  1796200000000,
+                        "tag":  "0010_staff_roles",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  11,
+                        "version":  "7",
+                        "when":  1796300000000,
+                        "tag":  "0011_provider_events",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  12,
+                        "version":  "7",
+                        "when":  1796400000000,
+                        "tag":  "0012_paired_table_rls",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  13,
+                        "version":  "7",
+                        "when":  1796500000000,
+                        "tag":  "0013_temporary_closure",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  14,
+                        "version":  "7",
+                        "when":  1796500000001,
+                        "tag":  "0014_menu_modifiers_stock",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  15,
+                        "version":  "7",
+                        "when":  1796500000002,
+                        "tag":  "0015_multi_outlet",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  16,
+                        "version":  "7",
+                        "when":  1796500000003,
+                        "tag":  "0016_service_config",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  17,
+                        "version":  "7",
+                        "when":  1796500000004,
+                        "tag":  "0017_supabase_rls",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  18,
+                        "version":  "7",
+                        "when":  1796500000005,
+                        "tag":  "0018_compliance_money_docs",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  19,
+                        "version":  "7",
+                        "when":  1796500000006,
+                        "tag":  "0019_payment_ledger",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  20,
+                        "version":  "7",
+                        "when":  1796500000007,
+                        "tag":  "0020_financial_operations",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  21,
+                        "version":  "7",
+                        "when":  1796500000008,
+                        "tag":  "0021_local_delivery_workflow",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  22,
+                        "version":  "7",
+                        "when":  1796500000009,
+                        "tag":  "0022_customer_notifications",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  23,
+                        "version":  "7",
+                        "when":  1796500000010,
+                        "tag":  "0023_query_indexes",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  24,
+                        "version":  "7",
+                        "when":  1796500000011,
+                        "tag":  "0024_phase2_query_indexes",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  25,
+                        "version":  "7",
+                        "when":  1796500000012,
+                        "tag":  "0025_settlement_line_architecture",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  26,
+                        "version":  "7",
+                        "when":  1796500000013,
+                        "tag":  "0026_menu_import",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  27,
+                        "version":  "7",
+                        "when":  1796500000014,
+                        "tag":  "0027_delivery_workflow",
+                        "breakpoints":  true
+                    }
+                ]
 }

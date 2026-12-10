@@ -5,6 +5,7 @@ import {
   orderParams,
   orderQueryKey,
   ORDER_FILTERS,
+  remoteOrderStatusFilter,
 } from "../src/lib/order-query.ts";
 
 // Each tab is a distinct cache key: switching must never reuse another tab's rows.
@@ -42,6 +43,12 @@ assert.deepEqual(Object.fromEntries(params), {
 assert.deepEqual(Object.fromEntries(orderParams(buildOrderQuery("orders", "all", 1, "", "", ""))), {
   status: "all", page: "1", limit: "20",
 });
+
+// Paired reads use canonical upstream statuses; the legacy tab is read-only.
+assert.equal(remoteOrderStatusFilter("out_for_delivery"), "OUT_FOR_DELIVERY");
+assert.equal(remoteOrderStatusFilter("preparing"), "PREPARING");
+assert.equal(remoteOrderStatusFilter("feedback"), "all");
+assert.equal(remoteOrderStatusFilter("active"), "active");
 
 const order = (status, feedbackAt = null) => ({ status, feedbackAt });
 assert.ok(matchesOrderStatus(order("new"), "active"));

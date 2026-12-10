@@ -48,6 +48,13 @@ const PAIRS = [
   ["0018_compliance_money_docs", "20261125000000_compliance_money_docs"],
   ["0019_payment_ledger", "20261126000000_payment_ledger"],
   ["0020_financial_operations", "20261127000000_financial_operations"],
+  ["0021_local_delivery_workflow", "20261128000000_local_delivery_workflow"],
+  ["0022_customer_notifications", "20261129000000_customer_notifications"],
+  ["0023_query_indexes", "20261130000000_query_indexes"],
+  ["0024_phase2_query_indexes", "20261201000000_phase2_query_indexes"],
+  ["0025_settlement_line_architecture", "20261202000000_settlement_line_architecture"],
+  ["0026_menu_import", "20261203000000_menu_import"],
+  ["0027_delivery_workflow", "20261204000000_delivery_workflow"],
 ];
 
 // Supabase only: a superseded OAuth experiment that the next bridge migration drops.
@@ -71,7 +78,7 @@ function footprint(files) {
     tables: collect(/\bcreate table (?:if not exists )?([\w]+)/g),
     columns: collect(new RegExp(`\\b([a-z_]+)\\s+(?:${COLUMN_TYPE})\\b`, "g")),
     addedColumns: collect(/\badd column (?:if not exists )?([\w]+)/g),
-    indexes: collect(/\bcreate (?:unique )?index (?:if not exists )?([\w]+)/g),
+    indexes: collect(/\bcreate (?:unique )?index (?:concurrently )?(?:if not exists )?([\w]+)/g),
     text: sql,
   };
 }

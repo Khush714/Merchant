@@ -5,7 +5,6 @@ import { db } from "@/db";
 import { payoutAllocations, payouts, settlementLines, settlements } from "@/db/schema";
 import { marketplaceFetch } from "@/lib/marketplace-bridge";
 import { PayoutPayloadError, parsePayoutFeed } from "@/lib/payout-payload";
-import { ensureSettlementLines } from "@/lib/settlement-lines";
 import { ApiError } from "@/lib/server";
 import type { PayoutInbox, PayoutRecord } from "@/lib/types";
 
@@ -37,7 +36,6 @@ function dto(row: typeof payouts.$inferSelect, allocatedPaise: number): PayoutRe
 }
 
 export async function listPayouts(businessId: string): Promise<PayoutInbox> {
-  await ensureSettlementLines(businessId);
   const [rows, allocatedRows, lineTotal] = await Promise.all([
     db.select().from(payouts).where(eq(payouts.businessId, businessId)).orderBy(payouts.createdAt).limit(200),
     db.select({
@@ -122,7 +120,7 @@ function andInBusiness(businessId: string, ids: string[]) {
 export async function syncPayouts(businessId: string) {
   let payload: unknown;
   try {
-    payload = await marketplaceFetch(businessId, "/api/integration/merchant/payouts", { signal: AbortSignal.timeout(10_000) });
+    payload = await marketplaceFetch(businessId, "/api/integration/merchant/payouts", { signal: AbortSignal.timeout(10_000) }, "settlements.read");
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) {
       return { available: false, received: 0, applied: 0, message: "Marketplace does not expose a payout feed yet. Bank reconciliations must be recorded manually." };
