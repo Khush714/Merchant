@@ -602,8 +602,35 @@ export default function MerchantApp() {
     }
   }
   async function handleOrderAction(order: Order, action: OrderAction) {
-    // Accept needs a prep time and reject needs a reason; both use the small dialog.
-    if (action === "rejected" || action === "cancelled" || action === "accepted") { setDecision({ order, action }); return; }
+    // Reject and cancel need a reason; they use the small dialog.
+    if (action === "rejected" || action === "cancelled") { setDecision({ order, action }); return; }
+
+    // Accept: auto-set prep time (25 min), immediate optimistic update, background API call.
+    if (action === "accepted") {
+      if (actionBusyRef.current.has(order.id) || order.status === action) return;
+      const prepMinutes = 25;
+      actionBusyRef.current.add(order.id);
+      setActionBusy((current) => ({ ...current, [order.id]: true }));
+      const previousStatus = order.status;
+      applyOrderLocally(order, "accepted", { prepMinutes });
+      try {
+        if (demo) { setToast(`Sample order #${order.orderNumber} accepted.`); return; }
+        const data = await api<{ order?: Partial<Order> }>("/api/merchant/orders", { method: "PATCH", body: JSON.stringify({ id: order.id, expectedStatus: previousStatus, nextStatus: action, prepMinutes }) });
+        const serverStatus = (data.order?.status as OrderStatus) || "accepted";
+        applyOrderLocally(order, serverStatus, data.order?.updatedAt ? { updatedAt: data.order.updatedAt } : {});
+        setToast(`Order #${order.orderNumber} accepted.`);
+        revalidateOrders();
+      } catch (error) {
+        applyOrderLocally(order, previousStatus, { prepMinutes: order.prepMinutes, rejectionReason: order.rejectionReason });
+        setToast(error instanceof Error ? error.message : "Could not accept order.");
+        revalidateOrders();
+      } finally {
+        actionBusyRef.current.delete(order.id);
+        setActionBusy((current) => { const next = { ...current }; delete next[order.id]; return next; });
+      }
+      return;
+    }
+
     if (actionBusyRef.current.has(order.id) || order.status === action) return;
     actionBusyRef.current.add(order.id);
     setActionBusy((current) => ({ ...current, [order.id]: true }));
