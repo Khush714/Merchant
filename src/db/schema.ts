@@ -690,3 +690,134 @@ export const taxInvoices = pgTable("tax_invoices", {
   index("tax_invoices_business_external_idx").on(table.businessId, table.source, table.externalId),
   uniqueIndex("tax_invoices_business_invoice_idx").on(table.businessId, table.invoiceNumber),
 ]);
+
+/**
+ * One execution record per outlet for the Savour Restaurant Partner Agreement.
+ * The signed PDF bytes live in PostgreSQL (bytea) — no paid private storage.
+ * Status flow: unsigned -> reviewed -> signed -> activated.
+ */
+export const restaurantAgreements = pgTable("restaurant_agreements", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  businessId: uuid("business_id").notNull().unique().references(() => businesses.id, { onDelete: "cascade" }),
+  agreementId: uuid("agreement_id").notNull().references(() => complianceAgreements.id),
+  /** unsigned | reviewed | signed | activated */
+  status: text("status").notNull().default("unsigned"),
+  /** Contracting party — the actual person/entity, never an unregistered company. */
+  ownerName: text("owner_name").notNull().default(""),
+  restaurantName: text("restaurant_name").notNull().default(""),
+  tradingName: text("trading_name").notNull().default(""),
+  businessAddress: text("business_address").notNull().default(""),
+  pan: text("pan").notNull().default(""),
+  gstin: text("gstin").notNull().default(""),
+  fssaiNumber: text("fssai_number").notNull().default(""),
+  email: text("email").notNull().default(""),
+  mobile: text("mobile").notNull().default(""),
+  bankAccountHolder: text("bank_account_holder").notNull().default(""),
+  bankAccountNumber: text("bank_account_number").notNull().default(""),
+  ifsc: text("ifsc").notNull().default(""),
+  /** Schedule A commercial terms, snapshot at signing. Amounts in paise/basis points. */
+  commissionRateBps: integer("commission_rate_bps").notNull().default(0),
+  subscriptionFeePaise: integer("subscription_fee_paise").notNull().default(0),
+  settlementCycle: text("settlement_cycle").notNull().default(""),
+  settlementMethod: text("settlement_method").notNull().default(""),
+  deliveryModel: text("delivery_model").notNull().default(""),
+  agreementContentHash: text("agreement_content_hash").notNull().default(""),
+  signedPdf: bytea("signed_pdf"),
+  signedPdfHash: text("signed_pdf_hash").notNull().default(""),
+  esignReference: text("esign_reference").notNull().default(""),
+  signedAt: timestamp("signed_at", { withTimezone: true }),
+  activatedAt: timestamp("activated_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("restaurant_agreements_business_idx").on(table.businessId),
+  index("restaurant_agreements_status_idx").on(table.status),
+]);
+
+/**
+ * Append-only e-sign audit trail. Every execution step (generated, reviewed,
+ * signed, activated, viewed, downloaded) is recorded with actor, IP hash and
+ * user-agent hash. Existing rows are never updated or deleted by the application.
+ */
+export const agreementEvents = pgTable("agreement_events", {
+  id: serial("id").primaryKey(),
+  restaurantAgreementId: uuid("restaurant_agreement_id").notNull().references(() => restaurantAgreements.id, { onDelete: "cascade" }),
+  /** generated | reviewed | signed | activated | viewed | downloaded */
+  event: text("event").notNull(),
+  actorUserId: uuid("actor_user_id").references(() => users.id, { onDelete: "set null" }),
+  actorEmailHash: text("actor_email_hash"),
+  ipHash: text("ip_hash").notNull().default(""),
+  userAgentHash: text("user_agent_hash").notNull().default(""),
+  reason: text("reason").notNull().default(""),
+  metadata: jsonb("metadata").$type<Record<string, string | number | boolean | null>>().notNull().default({}),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("agreement_events_agreement_idx").on(table.restaurantAgreementId, table.createdAt),
+  index("agreement_events_event_idx").on(table.event, table.createdAt),
+]);
+
+/**
+ * One execution record per outlet for the Savour Restaurant Partner Agreement.
+ * The signed PDF is stored as base64 in a PostgreSQL text column (zero-cost, no paid private storage).
+ * Status flow: unsigned -> reviewed -> signed -> activated.
+ */
+export const restaurantAgreements = pgTable("restaurant_agreements", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  businessId: uuid("business_id").notNull().unique().references(() => businesses.id, { onDelete: "cascade" }),
+  agreementId: uuid("agreement_id").notNull().references(() => complianceAgreements.id),
+  /** unsigned | reviewed | signed | activated */
+  status: text("status").notNull().default("unsigned"),
+  /** Contracting party — the actual person/entity, never an unregistered company. */
+  ownerName: text("owner_name").notNull().default(""),
+  restaurantName: text("restaurant_name").notNull().default(""),
+  tradingName: text("trading_name").notNull().default(""),
+  businessAddress: text("business_address").notNull().default(""),
+  pan: text("pan").notNull().default(""),
+  gstin: text("gstin").notNull().default(""),
+  fssaiNumber: text("fssai_number").notNull().default(""),
+  email: text("email").notNull().default(""),
+  mobile: text("mobile").notNull().default(""),
+  bankAccountHolder: text("bank_account_holder").notNull().default(""),
+  bankAccountNumber: text("bank_account_number").notNull().default(""),
+  ifsc: text("ifsc").notNull().default(""),
+  /** Schedule A commercial terms, snapshot at signing. Amounts in paise/basis points. */
+  commissionRateBps: integer("commission_rate_bps").notNull().default(0),
+  subscriptionFeePaise: integer("subscription_fee_paise").notNull().default(0),
+  settlementCycle: text("settlement_cycle").notNull().default(""),
+  settlementMethod: text("settlement_method").notNull().default(""),
+  deliveryModel: text("delivery_model").notNull().default(""),
+  agreementContentHash: text("agreement_content_hash").notNull().default(""),
+  /** Base64-encoded signed PDF bytes stored in PostgreSQL. */
+  signedPdf: text("signed_pdf"),
+  signedPdfHash: text("signed_pdf_hash").notNull().default(""),
+  esignReference: text("esign_reference").notNull().default(""),
+  signedAt: timestamp("signed_at", { withTimezone: true }),
+  activatedAt: timestamp("activated_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("restaurant_agreements_business_idx").on(table.businessId),
+  index("restaurant_agreements_status_idx").on(table.status),
+]);
+
+/**
+ * Append-only e-sign audit trail. Every execution step (generated, reviewed,
+ * signed, activated, viewed, downloaded) is recorded with actor, IP hash and
+ * user-agent hash. Existing rows are never updated or deleted by the application.
+ */
+export const agreementEvents = pgTable("agreement_events", {
+  id: serial("id").primaryKey(),
+  restaurantAgreementId: uuid("restaurant_agreement_id").notNull().references(() => restaurantAgreements.id, { onDelete: "cascade" }),
+  /** generated | reviewed | signed | activated | viewed | downloaded */
+  event: text("event").notNull(),
+  actorUserId: uuid("actor_user_id").references(() => users.id, { onDelete: "set null" }),
+  actorEmailHash: text("actor_email_hash"),
+  ipHash: text("ip_hash").notNull().default(""),
+  userAgentHash: text("user_agent_hash").notNull().default(""),
+  reason: text("reason").notNull().default(""),
+  metadata: jsonb("metadata").$type<Record<string, string | number | boolean | null>>().notNull().default({}),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("agreement_events_agreement_idx").on(table.restaurantAgreementId, table.createdAt),
+  index("agreement_events_event_idx").on(table.event, table.createdAt),
+]);

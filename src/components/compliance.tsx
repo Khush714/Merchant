@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { AlertTriangle, CheckCircle2, Download, FileText, Info, Plus, RefreshCw, ShieldCheck, Trash2, Upload } from "lucide-react";
 import { api, AUTH_EXPIRED_EVENT } from "@/components/dialogs";
+import { AgreementFlow } from "@/components/agreement-flow";
 import { can, ROLE_LABELS, type AppRole } from "@/lib/roles";
 import type { ComplianceDocumentKind, ComplianceOverview, CompliancePayoutView, TaxInvoiceDto, TaxRegime } from "@/lib/types";
 
@@ -250,12 +251,9 @@ export function Compliance({ business, role, demo, onToast, onChanged }: {
       <div className="info-box">Private storage must be configured on the server. If it is not, uploads and downloads return a configuration error and no local record is created.</div>
     </>}
 
-    {tab === "agreement" && <section className="panel settings-panel"><div className="section-heading"><div><h3>{summary?.agreement.title ?? "Merchant agreement"}</h3><p>Version {summary?.agreement.version ?? "—"} · effective {summary?.agreement.effectiveAt.slice(0, 10) ?? "—"}</p></div><span className="settings-icon"><ShieldCheck size={19} /></span></div>
-      <div className="info-box">Content hash: <span>{summary?.agreement.contentHash ?? "—"}</span></div>
-      <div className="agreement-body">{summary?.agreement.body ?? "Loading agreement…"}</div>
-      {summary?.agreement.accepted ? <div className="info-box"><CheckCircle2 size={14} /> Accepted {summary.agreement.acceptedAt ? new Date(summary.agreement.acceptedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "previously"} for this outlet and version.</div> : writable ? <button className="btn btn-primary" disabled={!!busy} onClick={() => void acceptAgreement()}>{busy === "agreement" ? "Recording…" : "I accept this agreement"}</button> : <div className="info-box">An owner must accept the current version. Acceptance is recorded per outlet and version.</div>}
-      <div className="info-box">A new agreement version needs a fresh acceptance. Previous acceptances are kept as an append-only record.</div>
-    </section>}
+    {tab === "agreement" && (
+      <AgreementFlow business={{ id: (business as { id?: string }).id ?? "", name: business.name }} role={role} demo={demo} onToast={onToast} onChanged={onChanged} />
+    )}
 
     {tab === "payout" && <>
       <section className="panel settings-panel"><div className="section-heading"><div><h3>Payout status</h3><p>Bank and UPI details are managed by Marketplace. This app stores only a masked label and a reference.</p></div><span className="settings-icon"><ShieldCheck size={19} /></span></div>
