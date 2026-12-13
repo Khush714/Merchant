@@ -127,7 +127,7 @@ async function logEvent({
     ipHash,
     userAgentHash,
     reason: reason ?? "",
-    metadata: metadata ?? {},
+    metadata: (metadata ?? {}) as Record<string, string | number | boolean | null>,
   });
 }
 

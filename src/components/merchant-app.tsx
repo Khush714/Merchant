@@ -215,7 +215,7 @@ export default function MerchantApp() {
   useEffect(() => {
     if (demo || !business?.id) return;
     let active = true;
-    api<{ agreement: { status: string } | null }>("/api/merchant/agreement").then((data) => { if (active) setAgreementStatus(data.agreement?.status ?? null); }).catch(() => { if (active) setAgreementStatus(null); });
+    api<{ agreement: { status: "unsigned" | "reviewed" | "signed" | "activated" } | null }>("/api/merchant/agreement").then((data) => { if (active) setAgreementStatus(data.agreement?.status ?? null); }).catch(() => { if (active) setAgreementStatus(null); });
     return () => { active = false; };
   }, [demo, business?.id, dataEpoch]);
   useEffect(() => { let active = true; api<AuthData>("/api/auth").then((data) => { if (active && data.user) activate(data); }).catch(() => { if (active) setSyncError("Couldn’t reach the server. Try again when you’re online."); }); return () => { active = false; }; }, [activate]);

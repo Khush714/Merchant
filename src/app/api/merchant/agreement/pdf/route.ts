@@ -13,7 +13,7 @@ export async function GET(request: NextRequest) {
     if (!pdf) {
       return new NextResponse("No agreement PDF found for this outlet.", { status: 404 });
     }
-    return new NextResponse(pdf.bytes, {
+    return new NextResponse(Buffer.from(pdf.bytes), {
       status: 200,
       headers: {
         "Content-Type": pdf.contentType,

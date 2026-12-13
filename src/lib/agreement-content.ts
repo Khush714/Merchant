@@ -244,7 +244,6 @@ export function agreementTextPlain(): string {
       case "section": return block.num ? `${block.num}. ${block.title}` : block.title;
       case "paragraph": return block.text;
       case "pagebreak": return "\f";
-      default: return block.text;
     }
   }).join("\n");
 }

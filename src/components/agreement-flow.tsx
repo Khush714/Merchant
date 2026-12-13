@@ -124,22 +124,9 @@ export function AgreementFlow({
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
-  const load = useCallback(async () => {
-    try {
-      const data = await api<{ agreement: AgreementView | null; events: AgreementEventView[] }>("/api/merchant/agreement");
-      setAgreement(data.agreement ?? null);
-      setEvents(data.events ?? []);
-      setStepLocal(data.agreement ? stepForStatus(data.agreement.status) : "details");
-      if (data.agreement) prefetchForm(data.agreement);
-      setError("");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load the agreement.");
-    }
-  }, []);
-
   const [step, setStepLocal] = useState<Step>("details");
 
-  const prefetchForm = (a: AgreementView) => {
+  function prefetchForm(a: AgreementView) {
     setForm({
       ownerName: a.ownerName,
       restaurantName: a.restaurantName,
@@ -160,9 +147,26 @@ export function AgreementFlow({
       deliveryModel: a.deliveryModel,
       effectiveDate: a.createdAt.slice(0, 10),
     });
-  };
+  }
 
-  useEffect(() => { if (!demo) void load(); }, [demo, load]);
+  const load = useCallback(async () => {
+    try {
+      const data = await api<{ agreement: AgreementView | null; events: AgreementEventView[] }>("/api/merchant/agreement");
+      setAgreement(data.agreement ?? null);
+      setEvents(data.events ?? []);
+      setStepLocal(data.agreement ? stepForStatus(data.agreement.status) : "details");
+      if (data.agreement) prefetchForm(data.agreement);
+      setError("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not load the agreement.");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (demo) return;
+    const timer = window.setTimeout(() => { void load(); }, 0);
+    return () => window.clearTimeout(timer);
+  }, [demo, load]);
 
   const setField = (key: string, value: string) => setForm((prev) => ({ ...prev, [key]: value }));
 
@@ -241,7 +245,7 @@ export function AgreementFlow({
       {message && <p className="settings-message" role="status">{message}</p>}
 
       {/* Progress */}
-      <div className="form-grid" style={{ gap: "8px", display: "flex", gap: "8px" }}>
+      <div className="form-grid" style={{ display: "flex", gap: "8px" }}>
         {["details", "review", "sign", "activate", "done"].map((s, i) => {
           const done = ["details", "review", "sign", "activate", "done"].indexOf(currentStep) > i;
           const active = currentStep === s;

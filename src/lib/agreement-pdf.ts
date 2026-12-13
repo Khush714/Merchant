@@ -11,7 +11,7 @@ import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { AGREEMENT_BLOCKS } from "./agreement-content";
 import { sha256 } from "./server";
 
-const PAGE = [595.28, 841.89]; // A4 in points
+const PAGE: [number, number] = [595.28, 841.89]; // A4 in points
 const MARGIN_X = 50;
 const HEADER_TOP = 46;
 const BODY_TOP = PAGE[1] - 76;
@@ -163,7 +163,7 @@ export async function buildAgreementPdf(details: AgreementDetails, contentHash: 
     }
 
     const isSection = block.kind === "section";
-    const text = block.num ? `${block.num}. ${block.title}` : block.title;
+    const text = isSection ? (block.num ? `${block.num}. ${block.title}` : block.title) : block.text;
     const size = isSection ? BODY_SIZE + 1.4 : BODY_SIZE;
     const fnt = isSection ? boldFont : font;
 

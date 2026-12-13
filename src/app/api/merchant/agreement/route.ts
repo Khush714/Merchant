@@ -131,7 +131,7 @@ export async function POST(request: NextRequest) {
     });
 
     return NextResponse.json(
-      { agreement, pdf: { fileName: agreementFileName(details), hash: finalHash, sizeBytes: finalPdf.length } },
+      { agreement, pdf: { fileName: agreementFileName(details), hash: finalHash, sizeBytes: pdfBytes.length } },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
