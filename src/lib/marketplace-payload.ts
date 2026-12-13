@@ -8,7 +8,8 @@
  */
 
 import { optionalDayParts, optionalDeliveryZones, optionalWeeklyHours, MAX_DELIVERY_RADIUS_METERS, MIN_DELIVERY_RADIUS_METERS } from "./service-config.ts";
-import type { Business, FeedbackSummary, ItemAnalytics, ItemAnalyticsRow, MenuItem, MenuModifierGroup, MenuModifierOption, Offer, Order, OrderStatus, Review, ReviewInbox, ReviewTheme, RevenueSummary } from "@/lib/types";
+import { GST_RATE_BPS, GSTIN_PATTERN, HSN_SAC_PATTERN, gstStateCodeFromGstin } from "./gst-settings.ts";
+import type { Business, FeedbackSummary, GstSettings, ItemAnalytics, ItemAnalyticsRow, MenuItem, MenuModifierGroup, MenuModifierOption, Offer, Order, OrderStatus, Review, ReviewInbox, ReviewTheme, RevenueSummary } from "@/lib/types";
 
 export const FEEDBACK_WINDOW_DAYS = 30;
 export const MAX_REVIEW_CHARS = 500;
@@ -256,6 +257,32 @@ export function parseRemoteRestaurantResponse(payload: unknown): RemoteRestauran
   const root = object(payload, "Marketplace listing response");
   if (root.ok !== true) fail("Marketplace did not acknowledge the listing change.");
   return parseRemoteRestaurant(root.restaurant);
+}
+
+/** Operational GST settings are read through a dedicated proxy so older listing responses stay compatible. */
+export function parseRemoteGstSettingsResponse(payload: unknown): GstSettings {
+  const root = object(payload, "Marketplace GST settings response");
+  if (root.ok !== true) fail("Marketplace did not acknowledge the GST settings request.");
+  const row = object(root.restaurant, "Marketplace GST settings");
+  const gstRegistered = bool(row.gstRegistered, "gstRegistered");
+  const gstin = row.gstin === null ? "" : text(row.gstin, "gstin", 15);
+  if (gstin && !GSTIN_PATTERN.test(gstin)) fail("Marketplace returned an invalid GSTIN.");
+  if (gstRegistered && !gstin) fail("Marketplace GST registration is missing its GSTIN.");
+  const gstStateCode = gstStateCodeFromGstin(gstin);
+  const reportedStateCode = row.gstStateCode === null ? "" : text(row.gstStateCode, "gstStateCode", 2, /^\d{2}$/);
+  if (reportedStateCode !== gstStateCode) fail("Marketplace returned a GST state code that does not match the GSTIN.");
+  const gstRateBps = integer(row.gstRateBps, "gstRateBps", 0, 2800);
+  if (!(GST_RATE_BPS as readonly number[]).includes(gstRateBps)) fail("Marketplace returned a non-standard GST rate.");
+  const hsnSacCode = optionalText(row.hsnSacCode, "hsnSacCode", 8);
+  if (hsnSacCode && !HSN_SAC_PATTERN.test(hsnSacCode)) fail("Marketplace returned an invalid HSN / SAC code.");
+  return {
+    gstRegistered,
+    gstin,
+    gstStateCode,
+    gstRateBps: gstRateBps as GstSettings["gstRateBps"],
+    gstInclusive: bool(row.gstInclusive, "gstInclusive"),
+    hsnSacCode,
+  };
 }
 
 type RemoteOwnedBusinessFields = Pick<Business, "name" | "approvalStatus" | "isOpen" | "hoursEnabled" | "opensAt" | "closesAt" | "pickupEnabled" | "deliveryEnabled" | "closureReason" | "closureUntil" | "scheduledLeaves">

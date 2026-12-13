@@ -24,6 +24,18 @@ export type BusinessOption = {
   approvalStatus: Business["approvalStatus"]; isOpen: boolean;
   role: AppRole; linked: boolean;
 };
+export type GstRateBps = 0 | 500 | 1200 | 1800 | 2800;
+/** Marketplace-owned operational tax settings for a paired outlet. */
+export type GstSettings = {
+  gstRegistered: boolean;
+  gstin: string;
+  /** Derived from the first two GSTIN characters; never accepted as a write field. */
+  gstStateCode: string;
+  gstRateBps: GstRateBps;
+  gstInclusive: boolean;
+  hsnSacCode: string;
+};
+export type GstSettingsInput = Omit<GstSettings, "gstStateCode">;
 export type AuthResponse = {
   user: AuthUser | null;
   business: Business | null;

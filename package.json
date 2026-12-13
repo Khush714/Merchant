@@ -32,8 +32,9 @@
     "test:supabase": "node scripts/supabase-parity-test.mjs",
     "test:order-query": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/order-query-test.mjs",
     "test:compliance": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/compliance-validation-test.mjs",
+    "test:gst": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/gst-settings-test.mjs",
     "audit:prune": "node scripts/prune-audit-logs.mjs",
-    "test": "npm run test:settlements && npm run test:provider-events && npm run test:payment-state && npm run test:fee-math && npm run test:reconciliation && npm run test:payment-provider && npm run test:payout-payload && npm run test:urls && npm run test:config && node scripts/integration-test.mjs && npm run test:settlement-sync && npm run test:paired-flow && npm run test:revenue && npm run test:csv && npm run test:closure && npm run test:reviews && npm run test:items && npm run test:modifiers && npm run test:roles && npm run test:service && npm run test:analytics && npm run test:supabase && npm run test:order-query && npm run test:compliance"
+    "test": "npm run test:settlements && npm run test:provider-events && npm run test:payment-state && npm run test:fee-math && npm run test:reconciliation && npm run test:payment-provider && npm run test:payout-payload && npm run test:urls && npm run test:config && node scripts/integration-test.mjs && npm run test:settlement-sync && npm run test:paired-flow && npm run test:revenue && npm run test:csv && npm run test:closure && npm run test:reviews && npm run test:items && npm run test:modifiers && npm run test:roles && npm run test:service && npm run test:analytics && npm run test:supabase && npm run test:order-query && npm run test:compliance && npm run test:gst"
   },
   "dependencies": {
     "baseline-browser-mapping": "^2.11.33",
