@@ -54,8 +54,8 @@ export const OrderCard = memo(function OrderCard({ order, onAction, onDetails, o
   const statusText = pickedUp ? "Picked up · on the way" : statusLabel[order.status];
   // Never trust an upstream action list for POS orders; the POS owns their workflow.
   const actions = posManaged ? [] : order.allowedActions ?? allowedActions(order);
-  // Cancellation is not offered once preparation starts, even if an upstream feed still lists it.
-  const visibleActions = actions.filter((action) => !(order.status === "preparing" && action === "CANCEL") && !(actions.includes("REJECT") && action === "CANCEL"));
+  // Cancellation is offered only for new orders, never after acceptance.
+  const visibleActions = actions.filter((action) => !(action === "CANCEL" && (order.status !== "new" || actions.includes("REJECT"))));
   const canSendViaRapido = Boolean(onSendViaRapido) && !posManaged && order.status === "ready"
     && order.fulfilment === "delivery" && state === "NOT_STARTED" && actions.includes("RECORD_BOOKING");
   return <article className="order-card">

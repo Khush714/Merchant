@@ -157,6 +157,7 @@ export default function MerchantApp() {
   // UI never waits for the next poll (or for /changes) to show the right orders.
   const orderQueryRef = useRef<OrderQuery>(buildOrderQuery(page, orderFilter, orderPage, debouncedSearch, from, to));
   const orderCacheRef = useRef<Map<string, CachedOrders>>(new Map());
+  const orderRevisionRef = useRef(0);
   const loadOrdersRef = useRef<((force?: boolean) => void) | null>(null);
   const [actionBusy, setActionBusy] = useState<Record<string, boolean>>({});
 
@@ -277,8 +278,9 @@ export default function MerchantApp() {
           const key = orderQueryKey(query);
           if (orderCacheRef.current.has(key)) continue;
           try {
+            const revision = orderRevisionRef.current;
             const data = await api<{ orders: Order[]; hasMore: boolean }>(`/api/merchant/orders?${orderParams(query)}`);
-            if (!stopped) orderCacheRef.current.set(key, data);
+            if (!stopped && revision === orderRevisionRef.current) orderCacheRef.current.set(key, data);
           } catch { /* Best effort: opening the tab revalidates it directly. */ }
         }
       };
@@ -292,6 +294,7 @@ export default function MerchantApp() {
       if (stopped || !navigator.onLine || document.hidden) { pendingForce = true; return; }
       const query = orderQueryRef.current;
       const key = orderQueryKey(query);
+      const ordersRevision = orderRevisionRef.current;
       if (inFlight && inFlightKey === key && !force) { pendingForce = true; return; }
       if (inFlight) inFlight.abort();
       const controller = new AbortController();
@@ -318,7 +321,7 @@ export default function MerchantApp() {
         lastNewCount.current = newCount; lastNewId.current = overviewData.overview.latestNewOrderId || null;
         setBusiness((current) => current && current.id === overviewData.business.id && (!current.updatedAt || (overviewData.business.updatedAt && new Date(overviewData.business.updatedAt).getTime() >= new Date(current.updatedAt).getTime())) ? overviewData.business : current);
         setOverview((current) => overviewSignature(current) === overviewSignature(overviewData.overview) ? current : overviewData.overview);
-        writeOrders(key, { orders: orderData.orders, hasMore: orderData.hasMore });
+        if (ordersRevision === orderRevisionRef.current) writeOrders(key, { orders: orderData.orders, hasMore: orderData.hasMore });
         setSyncError(""); failures = 0;
         if (!prefetched) { prefetched = true; void prefetchFilters(); }
       }).catch((error) => {
@@ -669,6 +672,7 @@ export default function MerchantApp() {
     }
     if (actionBusyRef.current.has(order.id)) return;
     actionBusyRef.current.add(order.id);
+    orderRevisionRef.current += 1;
     setActionBusy((current) => ({ ...current, [order.id]: true }));
     const previousStatus = order.status;
     const currentDelivery = order.delivery ?? defaultDelivery(order);
@@ -735,9 +739,11 @@ export default function MerchantApp() {
         applyOrderLocally(order, merged.status, merged);
         setToast(`Order #${order.orderNumber} updated.`);
       }
+      orderRevisionRef.current += 1;
       revalidateOrders();
       setDataEpoch((n) => n + 1);
     } catch (error) {
+      orderRevisionRef.current += 1;
       applyOrderLocally(order, previousStatus, {
         prepMinutes: order.prepMinutes,
         rejectionReason: order.rejectionReason,
