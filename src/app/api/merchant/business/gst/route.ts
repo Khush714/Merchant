@@ -27,9 +27,10 @@ export async function PATCH(request: NextRequest) {
     let settings;
     try { settings = normalizeGstSettings(body); }
     catch (error) { throw new ApiError(error instanceof Error ? error.message : "Invalid GST settings."); }
+    const link = await getMarketplaceLink(business.id);
     const remote = await marketplaceFetch(business.id, "/api/integration/merchant/business", {
       method: "PATCH",
-      body: JSON.stringify(gstSettingsPayload(settings)),
+      body: JSON.stringify({ ...gstSettingsPayload(settings), name: link?.marketplaceRestaurantName ?? business.name }),
     });
     const saved = parseMarketplaceResponse(remote, parseRemoteGstSettingsResponse);
     return NextResponse.json({ linked: true, settings: saved }, { headers: NO_STORE });
