@@ -114,7 +114,7 @@ export function GstSettingsPanel({ demo }: { demo: boolean }) {
         {settings.gstRegistered ? <>
           <div className="form-grid">
             <label>GSTIN
-              <input required minLength={15} maxLength={15} pattern={GSTIN_PATTERN.source} autoCapitalize="characters" autoComplete="off" spellCheck={false} value={settings.gstin} placeholder="24AAAAA0000A1Z5" disabled={busy} onChange={(event) => update("gstin", event.target.value.replace(/[\s-]/g, "").toUpperCase())} />
+              <input autoCapitalize="characters" autoComplete="off" spellCheck={false} value={settings.gstin} placeholder="24AAAAA0000A1Z5" disabled={busy} onChange={(event) => update("gstin", event.target.value.replace(/[\s-]/g, "").toUpperCase())} />
             </label>
             <label>GST state code
               <input className="gst-state-code" value={gstStateCodeFromGstin(settings.gstin)} placeholder="Auto-derived" readOnly aria-readonly="true" aria-describedby="gst-state-help" />
@@ -128,7 +128,7 @@ export function GstSettingsPanel({ demo }: { demo: boolean }) {
               </select>
             </label>
             <label>HSN / SAC code
-              <input required inputMode="numeric" pattern={HSN_SAC_PATTERN.source} maxLength={8} value={settings.hsnSacCode} placeholder="996331" disabled={busy} onChange={(event) => update("hsnSacCode", event.target.value.replace(/\D/g, ""))} />
+              <input inputMode="numeric" value={settings.hsnSacCode} placeholder="996331" disabled={busy} onChange={(event) => update("hsnSacCode", event.target.value.replace(/\D/g, ""))} />
             </label>
           </div>
           <fieldset className="gst-price-mode" disabled={busy}>
