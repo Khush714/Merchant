@@ -11,6 +11,7 @@ export type Permission =
   | "overview.read"
   | "settings.write"
   | "settlements.read"
+  | "settlement-schedule.read" | "settlement-schedule.write"
   | "payments.read" | "payments.write" | "payments.refund"
   | "finance.write"
   | "compliance.read" | "compliance.write"
@@ -19,12 +20,13 @@ export type Permission =
 
 export const ALL_PERMISSIONS: readonly Permission[] = [
   "orders.read", "orders.write", "orders.pause", "menu.read", "menu.write", "menu.availability", "offers.read", "offers.write",
-  "feedback.write", "overview.read", "settings.write", "settlements.read", "payments.read", "payments.write", "payments.refund", "finance.write", "compliance.read", "compliance.write", "staff.write", "integration.write",
+  "feedback.write", "overview.read", "settings.write", "settlements.read", "settlement-schedule.read", "settlement-schedule.write",
+  "payments.read", "payments.write", "payments.refund", "finance.write", "compliance.read", "compliance.write", "staff.write", "integration.write",
 ];
 
 export const ROLE_PERMISSIONS: Record<StaffRole, readonly Permission[]> = {
   // Managers run the outlet but cannot change who has access or rewire the Marketplace integration.
-  manager: ["orders.read", "orders.write", "orders.pause", "menu.read", "menu.write", "menu.availability", "offers.read", "offers.write", "feedback.write", "overview.read", "settings.write", "settlements.read", "payments.read", "compliance.read"],
+  manager: ["orders.read", "orders.write", "orders.pause", "menu.read", "menu.write", "menu.availability", "offers.read", "offers.write", "feedback.write", "overview.read", "settings.write", "settlements.read", "settlement-schedule.read", "settlement-schedule.write", "payments.read", "compliance.read"],
   // Kitchen works the order queue and can pause new orders when the line backs up.
   kitchen: ["orders.read", "orders.write", "orders.pause", "overview.read"],
   // Servers handle orders and item availability, but cannot edit prices or archive items.
