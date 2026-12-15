@@ -72,6 +72,20 @@ function today() { return new Date().toISOString().slice(0, 10); }
 function monthStart() { return `${today().slice(0, 8)}01`; }
 function errMessage(error: unknown) { return error instanceof Error ? error.message : "Something went wrong."; }
 
+type SettlementScheduleView = {
+  id: number;
+  cycle: string;
+  weeklyDay: string;
+  status: string;
+  version: number;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+} | null;
+
+type SettlementScheduleState = {
+  status: "loading" | "unavailable" | "loaded";
+  schedule: SettlementScheduleView;
+};
 export const FinanceTabs = memo(function FinanceTabs({ active, role, demo, businessId, epoch, onChanged, notify }: Props) {
   const [finance, setFinance] = useState<FinanceSummary>(ZERO_FINANCE);
   const [lines, setLines] = useState<SettlementLineRecord[]>([]);
@@ -83,6 +97,7 @@ export const FinanceTabs = memo(function FinanceTabs({ active, role, demo, busin
   const [payouts, setPayouts] = useState<PayoutInbox>(EMPTY_PAYOUTS);
   const [automation, setAutomation] = useState<PayoutAutomationDto | null>(null);
   const [automationBatch, setAutomationBatch] = useState<PayoutBatchDto | null>(null);
+  const [settlementSchedule, setSettlementSchedule] = useState<SettlementScheduleState>({ status: "loading", schedule: null });
   const [confirmingApproval, setConfirmingApproval] = useState(false);
   const [recon, setRecon] = useState<ReconciliationReportDto>(EMPTY_RECON);
   const [fee, setFee] = useState<FeeScheduleDto | null>(null);
@@ -96,7 +111,7 @@ export const FinanceTabs = memo(function FinanceTabs({ active, role, demo, busin
     setLinesLoading(true);
     const get = <T,>(path: string) => api<T>(path, { signal }).catch(() => null);
     try {
-      const [f, l, r, s, p, c, feeData, auto] = await Promise.all([
+      const [f, l, r, s, p, c, feeData, auto, scheduleData] = await Promise.all([
         get<FinanceSummary>("/api/merchant/finance"),
         get<SettlementLinePage>("/api/merchant/settlement-lines?limit=200"),
         get<RefundInbox>("/api/merchant/refunds"),
@@ -105,6 +120,7 @@ export const FinanceTabs = memo(function FinanceTabs({ active, role, demo, busin
         get<ReconciliationReportDto>("/api/merchant/reconciliation"),
         get<{ schedule: FeeScheduleDto }>("/api/merchant/fees"),
         get<PayoutAutomationDto>("/api/merchant/payout-automation"),
+        get<{ schedule: SettlementScheduleView }>("/api/merchant/settlement-schedule"),
       ]);
       if (signal.aborted) return;
       if (f) setFinance(f);
@@ -119,6 +135,7 @@ export const FinanceTabs = memo(function FinanceTabs({ active, role, demo, busin
       if (c) setRecon(c);
       if (feeData) setFee(feeData.schedule);
       if (auto) setAutomation(auto);
+      setSettlementSchedule(scheduleData ? { status: "loaded", schedule: scheduleData.schedule } : { status: "unavailable", schedule: null });
     } finally {
       if (!signal.aborted) { setBusy(false); setLinesLoading(false); }
     }
@@ -331,6 +348,29 @@ export const FinanceTabs = memo(function FinanceTabs({ active, role, demo, busin
   if (active === "payouts") {
     return <>
       {demo ? <div className="info-box">The payout ledger appears here once you leave demo mode.</div> : <>
+        <section className="panel item-report" style={{ marginBottom: 14 }}>
+          <div className="section-heading">
+            <div>
+              <h3>Settlement schedule</h3>
+              <p>Current schedule configured in Savour Marketplace. This panel is read-only.</p>
+            </div>
+              <span className="settings-icon"><ShieldCheck size={20} /></span>
+          </div>
+          {settlementSchedule.status === "loading" && <p className="info-box">Loading Marketplace settlement schedule…</p>}
+          {settlementSchedule.status === "unavailable" && <p className="info-box">Marketplace schedule could not be loaded. Check the Marketplace connection and refresh.</p>}
+          {settlementSchedule.status === "loaded" && !settlementSchedule.schedule && <p className="info-box">No active settlement schedule is configured for this outlet yet.</p>}
+          {settlementSchedule.status === "loaded" && settlementSchedule.schedule && <>
+            <div className="finance-row">
+              <span>Current cycle</span>
+              <strong>{({ DAILY: "Daily", T1: "T+1", T2: "T+2", WEEKLY: "Weekly" } as Record<string, string>)[settlementSchedule.schedule.cycle] ?? settlementSchedule.schedule.cycle}</strong>
+            </div>
+            {settlementSchedule.schedule.cycle === "WEEKLY" && <div className="finance-row"><span>Weekly payout day</span><strong>{settlementSchedule.schedule.weeklyDay}</strong></div>}
+            <div className="finance-row"><span>Schedule status</span><strong>{settlementSchedule.schedule.status.replaceAll("_", " ")}</strong></div>
+            <div className="finance-row"><span>Schedule version</span><strong>v{settlementSchedule.schedule.version}</strong></div>
+            <div className="finance-row"><span>Effective from</span><strong>{new Date(settlementSchedule.schedule.effectiveFrom).toLocaleDateString()}</strong></div>
+          </>}
+          <div className="info-box">Daily processing cutoff and settlement eligibility are governed by Marketplace policy. No payout is initiated from this panel.</div>
+        </section>
         {businessId && <PayoutAutomationPanel
           key={`${automation?.settings.cycle ?? "none"}:${automation?.settings.enabled ?? "none"}:${automation?.settings.updatedAt ?? "new"}`}
           data={automation}
