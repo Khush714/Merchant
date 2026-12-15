@@ -122,6 +122,8 @@ export function AgreementFlow({
   const [form, setForm] = useState(emptyForm);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [message, setMessage] = useState("");
 
   const [step, setStepLocal] = useState<Step>("details");
@@ -150,15 +152,20 @@ export function AgreementFlow({
   }
 
   const load = useCallback(async () => {
+    setLoading(true);
+    setLoadFailed(false);
     try {
-      const data = await api<{ agreement: AgreementView | null; events: AgreementEventView[] }>("/api/merchant/agreement");
+      const data = await api<{ agreement: AgreementView | null; events: AgreementEventView[] }>("/api/merchant/agreement", { fresh: true });
       setAgreement(data.agreement ?? null);
       setEvents(data.events ?? []);
       setStepLocal(data.agreement ? stepForStatus(data.agreement.status) : "details");
       if (data.agreement) prefetchForm(data.agreement);
       setError("");
     } catch (cause) {
+      setLoadFailed(true);
       setError(cause instanceof Error ? cause.message : "Could not load the agreement.");
+    } finally {
+      setLoading(false);
     }
   }, []);
 
@@ -286,7 +293,7 @@ export function AgreementFlow({
             <label>Settlement method<select value={form.settlementMethod} onChange={(e) => setField("settlementMethod", e.target.value)} disabled={!writable}><option value="">Select method</option>{SETTLEMENT_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}</select></label>
             <label>Delivery model<select value={form.deliveryModel} onChange={(e) => setField("deliveryModel", e.target.value)} disabled={!writable}><option value="">Select model</option>{DELIVERY_MODELS.map((m) => <option key={m} value={m}>{m}</option>)}</select></label>
           </div>
-          <button className="btn btn-primary" disabled={busy === "generate" || !writable} onClick={(e) => { e.preventDefault(); void generateAgreement(); }}>
+          <button className="btn btn-primary" disabled={busy === "generate" || !writable || loading || loadFailed} onClick={(e) => { e.preventDefault(); void generateAgreement(); }}>
             {busy === "generate" ? "Generating…" : "Generate agreement PDF"}
           </button>
           <div className="info-box">Commission is 0% initially. Any future rate needs a separately accepted addendum. Gujarat stamp duty still applies and is not auto-computed.</div>

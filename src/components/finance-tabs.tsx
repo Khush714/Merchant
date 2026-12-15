@@ -32,7 +32,7 @@ import {
 
 export type EarningsTab =
   | "overview" | "revenue" | "items" | "payments" | "insights"
-  | "breakdown" | "refunds" | "statements" | "reconciliation" | "payouts" | "fees";
+  | "breakdown" | "refunds" | "statements" | "reconciliation" | "payouts" | "fees" | "schedule" | "batches" | "balance";
 
 type Props = {
   active: EarningsTab;

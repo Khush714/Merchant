@@ -10,7 +10,7 @@ export type Permission =
   | "feedback.write"
   | "overview.read"
   | "settings.write"
-  | "settlements.read"
+  | "settlements.read" | "settlement-schedule.read"
   | "payments.read" | "payments.write" | "payments.refund"
   | "finance.write"
   | "compliance.read" | "compliance.write"
@@ -19,7 +19,7 @@ export type Permission =
 
 export const ALL_PERMISSIONS: readonly Permission[] = [
   "orders.read", "orders.write", "orders.pause", "menu.read", "menu.write", "menu.availability", "offers.read", "offers.write",
-  "feedback.write", "overview.read", "settings.write", "settlements.read", "payments.read", "payments.write", "payments.refund", "finance.write", "compliance.read", "compliance.write", "staff.write", "integration.write",
+  "feedback.write", "overview.read", "settings.write", "settlements.read", "settlement-schedule.read", "payments.read", "payments.write", "payments.refund", "finance.write", "compliance.read", "compliance.write", "staff.write", "integration.write",
 ];
 
 export const ROLE_PERMISSIONS: Record<StaffRole, readonly Permission[]> = {
