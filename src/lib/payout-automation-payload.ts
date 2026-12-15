@@ -58,6 +58,7 @@ export type PayoutBatchDto = {
 export type PayoutAutomationDto = {
   settings: PayoutSettingsDto;
   preview: PayoutPreviewDto | null;
+  batches: PayoutBatchDto[];
   notice: string;
 };
 
@@ -176,6 +177,15 @@ export function parsePayoutPreview(payload: unknown): PayoutPreviewDto {
   };
 }
 
+
+export function parsePayoutBatchList(payload: unknown): PayoutBatchDto[] {
+  const root = object(payload, "Payout batch history response");
+  if (root.ok === false) throw new PayoutAutomationPayloadError("Marketplace refused the payout batch history request.");
+  if (!Array.isArray(root.batches) || root.batches.length > 100) {
+    throw new PayoutAutomationPayloadError("Payout batch history is invalid.");
+  }
+  return root.batches.map((batch) => parsePayoutBatch({ batch }));
+}
 export function parsePayoutBatch(payload: unknown): PayoutBatchDto {
   const root = object(payload, "Payout batch response");
   if (root.ok === false) throw new PayoutAutomationPayloadError("Marketplace refused the payout batch request.");

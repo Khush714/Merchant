@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { approvePayoutBatch, PAYOUT_AUTOMATION_NO_STORE } from "@/lib/payout-automation";
-import { fail, rateLimit, readJson, recordAudit, requireBusiness, sameOrigin } from "@/lib/server";
+import { ApiError, fail, rateLimit, readJson, recordAudit, requireBusiness, sameOrigin } from "@/lib/server";
 
 export const dynamic = "force-dynamic";
 
@@ -10,7 +10,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   try {
     sameOrigin(request);
     await rateLimit(request, "payout-automation-approve", 10);
-    const { user, business } = await requireBusiness("finance.write");
+    const { user, business, role } = await requireBusiness("finance.write");
+    if (role !== "owner") throw new ApiError("Only the business owner can approve payout batches.", 403);
     const { reference } = await params;
     const body = await readJson<{ checksum?: unknown }>(request, 4 * 1024);
     const batch = await approvePayoutBatch(business.id, reference, body.checksum);

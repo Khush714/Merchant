@@ -8,6 +8,7 @@ import {
   normalizePayoutEnabled,
   normalizePayoutReference,
   parsePayoutBatch,
+  parsePayoutBatchList,
   parsePayoutPreview,
   parsePayoutSettings,
   PayoutAutomationPayloadError,
@@ -38,15 +39,18 @@ function local<T>(work: () => T): T {
 
 /** Read the owner's cadence and the exact money preview from authoritative Marketplace. */
 export async function getPayoutAutomation(businessId: string): Promise<PayoutAutomationDto> {
-  const [settingsPayload, previewPayload] = await Promise.all([
+  const [settingsPayload, previewPayload, batchesPayload] = await Promise.all([
     marketplaceFetch(businessId, "/api/integration/merchant/payout-settings", { signal: AbortSignal.timeout(TIMEOUT_MS) }, "settlements.read"),
     marketplaceFetch(businessId, "/api/integration/merchant/payouts/preview", { signal: AbortSignal.timeout(TIMEOUT_MS) }, "settlements.read"),
+    marketplaceFetch(businessId, "/api/integration/merchant/payouts/batches", { signal: AbortSignal.timeout(TIMEOUT_MS) }, "settlements.read"),
   ]);
   const settings = upstream(() => parsePayoutSettings(settingsPayload));
   const preview = upstream(() => parsePayoutPreview(previewPayload));
+  const batches = upstream(() => parsePayoutBatchList(batchesPayload));
   return {
     settings,
     preview,
+    batches,
     notice: preview.notice || "Preview only. No bank transfer has been created.",
   };
 }

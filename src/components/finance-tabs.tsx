@@ -335,7 +335,7 @@ export const FinanceTabs = memo(function FinanceTabs({ active, role, demo, busin
           key={`${automation?.settings.cycle ?? "none"}:${automation?.settings.enabled ?? "none"}:${automation?.settings.updatedAt ?? "new"}`}
           data={automation}
           batch={automationBatch}
-          canWrite={canFinance}
+          canWrite={!demo && role === "owner"}
           busy={busy || !!actionBusy}
           confirming={confirmingApproval}
           onConfirmChange={setConfirmingApproval}
@@ -508,7 +508,15 @@ function PayoutAutomationPanel({ data, batch, canWrite, busy, confirming, onConf
       {batch.status === "PREVIEW" && canWrite && confirming && <div className="approval-banner"><Info size={18} /><div><strong>Approve this exact snapshot?</strong><span>Marketplace will reprice {batch.lineCount} settlements and queue an intent for checksum {batch.checksum}. No bank transfer or UTR is created here.</span></div><button disabled={busy} onClick={() => onApprove(batch)}>{busy ? "Approving…" : "Confirm approval"}</button><button disabled={busy} onClick={() => onConfirmChange(false)}>Cancel</button></div>}
       {batch.status === "APPROVED" && <div className="info-box"><CheckCircle2 size={15} /> Approved and queued in Marketplace. Use “Sync from Marketplace” to mirror it in the ledger below.</div>}
     </div>}
-    <div className="info-box">Approval is a human gate, not a transfer. A real payout rail, tax sign-off and UTR reconciliation are still required before money moves.</div>
+    <div className="variant-panel">
+      <div className="section-heading"><div><h3>Payout batch history</h3><p>Latest Marketplace snapshots for this outlet.</p></div></div>
+      {!data.batches.length ? <div className="info-box">No payout batches have been created yet.</div> : data.batches.map((item) => (
+        <div className="finance-row" key={item.reference}>
+          <span>{item.reference}<small>{item.status.replaceAll("_", " ")} · {item.lineCount} lines · {new Date(item.createdAt).toLocaleString("en-IN")}</small></span>
+          <strong>{money(item.netPaise)}</strong>
+        </div>
+      ))}
+    </div>    <div className="info-box">Approval is a human gate, not a transfer. A real payout rail, tax sign-off and UTR reconciliation are still required before money moves.</div>
   </section>;
 }
 
