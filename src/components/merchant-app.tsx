@@ -131,6 +131,7 @@ function getNetworkStatus() { return navigator.onLine; }
 
 export default function MerchantApp() {
   const [demo, setDemo] = useState(true), [user, setUser] = useState<User | null>(null), [verificationRequired, setVerificationRequired] = useState(false), [business, setBusiness] = useState<Business | null>(demoBusiness), [role, setRole] = useState<AppRole>("owner"), [businesses, setBusinesses] = useState<BusinessOption[]>([]);
+  const [authChecked, setAuthChecked] = useState(false);
   const [orders, setOrders] = useState<Order[]>(() => makeDemoOrders()), [items, setItems] = useState<MenuItem[]>(demoMenu), [modifierGroups, setModifierGroups] = useState<MenuModifierGroup[]>(demoModifierGroups), [overview, setOverview] = useState<Overview>(emptyOverview), [offers, setOffers] = useState<Offer[]>(() => makeDemoOffers(makeDemoOrders()));
   const [page, setPage] = useState<Page>("home"), [orderFilter, setOrderFilter] = useState<Filter>("active"), [homeFilter, setHomeFilter] = useState<"all" | "new" | "preparing" | "ready" | "out_for_delivery">("all");
   const [search, setSearch] = useState(""), [debouncedSearch, setDebouncedSearch] = useState(""), [from, setFrom] = useState(""), [to, setTo] = useState(""), [orderPage, setOrderPage] = useState(1), [hasMore, setHasMore] = useState(false);
@@ -218,7 +219,14 @@ export default function MerchantApp() {
     api<{ agreement: { status: "unsigned" | "reviewed" | "signed" | "activated" } | null }>("/api/merchant/agreement", { fresh: true }).then((data) => { if (active) setAgreementStatus(data.agreement?.status ?? null); }).catch(() => { if (active) setAgreementStatus(null); });
     return () => { active = false; };
   }, [demo, business?.id, dataEpoch]);
-  useEffect(() => { let active = true; api<AuthData>("/api/auth").then((data) => { if (active && data.user) activate(data); }).catch(() => { if (active) setSyncError("Couldn’t reach the server. Try again when you’re online."); }); return () => { active = false; }; }, [activate]);
+  useEffect(() => {
+    let active = true;
+    api<AuthData>("/api/auth")
+      .then((data) => { if (active && data.user) activate(data); })
+      .catch(() => { if (active) setSyncError("Couldn’t reach the server. Try again when you’re online."); })
+      .finally(() => { if (active) setAuthChecked(true); });
+    return () => { active = false; };
+  }, [activate]);
   useEffect(() => {
     const reset = () => {
       setDemo(true); setUser(null); setVerificationRequired(false); setBusiness(demoBusiness); setRole("owner"); setBusinesses([]); setOutletMenuOpen(false); setAddOutletOpen(false);
@@ -1029,6 +1037,16 @@ export default function MerchantApp() {
   const overflowButton = <button className={`nav-item nav-overflow header-tab ${overflowActive ? "active" : ""}`} aria-expanded={overflowOpen} onClick={() => setOverflowOpen(!overflowOpen)}><LayoutGrid size={19} strokeWidth={1.8} /><span>{vendor ? "Settings" : "More"}</span><ChevronDown className={`nav-chevron ${overflowOpen ? "open" : ""}`} size={14} /></button>;
   const overflowItems = <>{visibleOverflowNav.map(({ id, label, icon: Icon }) => <button key={id} className={`nav-subitem ${page === id ? "active" : ""}`} onClick={() => { setOverflowOpen(false); navigate(id); }}><Icon size={16} /><span>{vendor && id === "more" ? "Business settings" : label}</span></button>)}<button className="nav-subitem" onClick={() => { setOverflowOpen(false); setHelpOpen(true); }}><Headphones size={16} /><span>Help &amp; support</span></button></>;
   const outletMenu = outletMenuOpen && !demo && businesses.length > 1 ? <><button className="outlet-menu-backdrop" aria-label="Close outlet menu" onClick={() => setOutletMenuOpen(false)} /><div className="outlet-menu" role="menu"><div className="outlet-menu-head">Your outlets</div>{businesses.map((option) => <button key={option.id} role="menuitem" className={`outlet-menu-item ${option.id === business?.id ? "active" : ""}`} disabled={switchingOutlet} onClick={() => void switchOutlet(option.id)}><span className="store-avatar small-avatar">{initials(option.name)}</span><span className="outlet-menu-text"><strong>{option.name || "Unnamed outlet"}</strong><small>{option.linked ? "Marketplace connected" : "Not connected"}</small></span>{option.id === business?.id && <Check size={16} />}</button>)}{role === "owner" && <button className="outlet-menu-add" onClick={() => { setOutletMenuOpen(false); setAddOutletOpen(true); }}><Plus size={15} /> Add outlet</button>}<div className="outlet-menu-divider" /><button className="outlet-menu-account" onClick={() => { setOutletMenuOpen(false); setProfileOpen(true); }}>Account &amp; settings</button></div></> : null;
+
+  // Defer rendering until the session is resolved so the app never flashes
+  // demo content before switching to the real workspace.
+  if (!authChecked) {
+    return (
+      <div className="app-shell" style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
+        <div className="main-area" style={{ color: "#6b7280", fontSize: "14px" }}>Loading workspace…</div>
+      </div>
+    );
+  }
 
   return <div className="app-shell">
     <main className="main-area"><header className="topbar app-header">
