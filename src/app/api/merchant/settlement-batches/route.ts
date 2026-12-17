@@ -10,7 +10,7 @@ export async function GET(request: NextRequest) {
     const { business } = await requireBusiness("settlements.read");
     const batches = await marketplaceFetch(
       business.id,
-      "/api/integration/merchant/settlement-batches",
+      "/api/merchant/settlement-batches",
       { signal: AbortSignal.timeout(10_000) },
       "settlements.read",
     );

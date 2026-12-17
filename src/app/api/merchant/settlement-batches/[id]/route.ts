@@ -9,12 +9,14 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   try {
     const { business } = await requireBusiness("settlements.read");
     const { id } = await params;
-    const batch = await marketplaceFetch(
+    const payload = await marketplaceFetch<Record<string, unknown>>(
       business.id,
-      `/api/integration/merchant/settlement-batches/${encodeURIComponent(id)}`,
+      `/api/merchant/settlement-batches/${encodeURIComponent(id)}`,
       { signal: AbortSignal.timeout(10_000) },
       "settlements.read",
     );
-    return NextResponse.json(batch, { headers: { "Cache-Control": "no-store" } });
-  } catch (error) { return fail(error, request); }
+    return NextResponse.json(
+      { ...(payload.batch as Record<string, unknown>), lines: payload.lines },
+      { headers: { "Cache-Control": "no-store" } },
+    );  } catch (error) { return fail(error, request); }
 }

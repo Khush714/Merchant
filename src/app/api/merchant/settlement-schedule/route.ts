@@ -8,12 +8,12 @@ export const dynamic = "force-dynamic";
 export async function GET(request: NextRequest) {
   try {
     const { business } = await requireBusiness("settlements.read");
-    const schedule = await marketplaceFetch(
+    const payload = await marketplaceFetch<Record<string, unknown>>(
       business.id,
-      "/api/integration/merchant/settlement-schedule",
+      "/api/merchant/settlement-schedule",
       { signal: AbortSignal.timeout(10_000) },
       "settlements.read",
     );
-    return NextResponse.json(schedule, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json(payload.schedule ?? null, { headers: { "Cache-Control": "no-store" } });
   } catch (error) { return fail(error, request); }
 }

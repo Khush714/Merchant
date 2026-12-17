@@ -112,7 +112,7 @@ export const FinanceTabs = memo(function FinanceTabs({ active, role, demo, busin
     setLinesLoading(true);
     const get = <T,>(path: string) => api<T>(path, { signal }).catch(() => null);
     try {
-      const [f, l, r, s, p, c, feeData, auto, sched, batchList, bal] = await Promise.all([
+      const [f, l, r, s, p, c, feeData, sched, batchList, historyData, bal] = await Promise.all([
         get<FinanceSummary>("/api/merchant/finance"),
         get<SettlementLinePage>("/api/merchant/settlement-lines?limit=200"),
         get<RefundInbox>("/api/merchant/refunds"),
@@ -120,9 +120,9 @@ export const FinanceTabs = memo(function FinanceTabs({ active, role, demo, busin
         get<PayoutInbox>("/api/merchant/payouts"),
         get<ReconciliationReportDto>("/api/merchant/reconciliation"),
         get<{ schedule: FeeScheduleDto }>("/api/merchant/fees"),
-        get<PayoutAutomationDto>("/api/merchant/payout-automation"),
         get<PayoutSchedule>("/api/merchant/settlement-schedule"),
         get<{ batches: PayoutBatch[] }>("/api/merchant/settlement-batches"),
+        get<{ requests: PayoutScheduleRequest[] }>("/api/merchant/settlement-schedule/history"),
         get<PayoutBalance>("/api/merchant/finance/balance"),
       ]);
       if (signal.aborted) return;
@@ -137,9 +137,9 @@ export const FinanceTabs = memo(function FinanceTabs({ active, role, demo, busin
       if (p) setPayouts(p);
       if (c) setRecon(c);
       if (feeData) setFee(feeData.schedule);
-      if (auto) setAutomation(auto);
       if (sched) setSchedule(sched);
       if (batchList) setBatches(batchList.batches);
+      if (historyData) setScheduleRequests(historyData.requests);
       if (bal) setBalance(bal);
     } finally {
       if (!signal.aborted) { setBusy(false); setLinesLoading(false); }

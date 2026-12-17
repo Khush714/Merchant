@@ -29,7 +29,7 @@ export async function POST(request: NextRequest) {
       "/api/merchant/settlement-schedule/request",
       {
         method: "POST",
-        body: JSON.stringify({ requestedCycle, requestedWeeklyDay, reason }),
+        body: JSON.stringify({ requestedCycle, weeklyDay: requestedWeeklyDay, reason }),
         signal: AbortSignal.timeout(10_000),
       },
       "finance.write",
