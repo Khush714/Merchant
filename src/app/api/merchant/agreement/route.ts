@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
 import { complianceFail, requestHashes } from "@/lib/compliance-api";
 import { buildAgreementPdf, agreementFileName, agreementHash } from "@/lib/agreement-pdf";
 import { agreementTextPlain } from "@/lib/agreement-content";
+import { db } from "@/db";
 import {
   activateAgreement,
   createRestaurantAgreement,
@@ -13,6 +15,7 @@ import {
   signAgreement,
 } from "@/lib/agreements-data";
 import { BODY_LIMITS, rateLimit, readJson, recordAudit, requireBusiness, sameOrigin, sha256 } from "@/lib/server";
+import { businessCompliance } from "@/db/schema";
 
 export const dynamic = "force-dynamic";
 
@@ -43,16 +46,72 @@ function requireNonEmpty(value: string, label: string): string {
   return text;
 }
 
+/** Fields prefilled from the restaurant's existing business / compliance / user records. */
+type AgreementPrefill = {
+  ownerName: string;
+  restaurantName: string;
+  tradingName: string;
+  businessAddress: string;
+  pan: string;
+  gstin: string;
+  fssaiNumber: string;
+  email: string;
+  mobile: string;
+  bankAccountHolder: string;
+  bankAccountNumber: string;
+  ifsc: string;
+  commissionRatePercent: string;
+  subscriptionFeePaise: string;
+  settlementCycle: string;
+  settlementMethod: string;
+  deliveryModel: string;
+  effectiveDate: string;
+};
+
 /** Fetch the current agreement execution record for the active outlet. */
 export async function GET(request: NextRequest) {
   try {
     const { business, user } = await requireBusiness("compliance.read");
     const agreement = await getRestaurantAgreement(business.id);
-    if (!agreement) {
-      return NextResponse.json({ agreement: null }, { headers: { "Cache-Control": "no-store" } });
-    }
     const events = await listAgreementEvents(business.id);
-    return NextResponse.json({ agreement, events }, { headers: { "Cache-Control": "no-store" } });
+
+    // Prefill the agreement form from the restaurant's existing records so the
+    // owner does not have to re-enter details already on file.
+    const [compliance] = await db
+      .select({
+        pan: businessCompliance.pan,
+        gstin: businessCompliance.gstin,
+        fssaiNumber: businessCompliance.fssaiNumber,
+      })
+      .from(businessCompliance)
+      .where(eq(businessCompliance.businessId, business.id))
+      .limit(1);
+
+    const prefill: AgreementPrefill = {
+      ownerName: business.ownerName,
+      restaurantName: business.name,
+      tradingName: "",
+      businessAddress: business.address,
+      pan: compliance?.pan ?? "",
+      gstin: compliance?.gstin ?? "",
+      fssaiNumber: compliance?.fssaiNumber ?? "",
+      email: user.email,
+      mobile: business.phone,
+      bankAccountHolder: "",
+      bankAccountNumber: "",
+      ifsc: "",
+      commissionRatePercent: "0",
+      subscriptionFeePaise: "0",
+      settlementCycle: "",
+      settlementMethod: "",
+      deliveryModel: "",
+      effectiveDate: "",
+    };
+
+    if (!agreement) {
+      return NextResponse.json({ agreement: null, events, prefill }, { headers: { "Cache-Control": "no-store" } });
+    }
+    return NextResponse.json({ agreement, events, prefill }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return complianceFail(error, request);
   }

@@ -34,7 +34,9 @@ import {
   type StatementRecord,
 } from "@/lib/types";
 import { PayoutBalanceTab } from "@/components/payout-balance-tab";
+import { PayoutBankAccountTab } from "@/components/payout-bank-account-tab";
 import { PayoutBatchesTab } from "@/components/payout-batches-tab";
+import { PayoutHistoryTab } from "@/components/payout-history-tab";
 import { PayoutReconciliationTab } from "@/components/payout-reconciliation-tab";
 import { PayoutScheduleTab } from "@/components/payout-schedule-tab";
 import { PayoutStatementsTab } from "@/components/payout-statements-tab";
@@ -42,7 +44,7 @@ import { PayoutStatementsTab } from "@/components/payout-statements-tab";
 export type EarningsTab =
   | "overview" | "revenue" | "items" | "payments" | "insights"
   | "breakdown" | "refunds" | "statements" | "reconciliation" | "payouts" | "fees"
-  | "schedule" | "batches" | "balance";
+  | "schedule" | "batches" | "balance" | "bank";
 
 type Props = {
   active: EarningsTab;
@@ -326,6 +328,31 @@ export const FinanceTabs = memo(function FinanceTabs({ active, role, demo, busin
     return (
       <PayoutReconciliationTab
         recon={recon}
+        role={role}
+        demo={demo}
+        onRefresh={onChanged}
+        notify={notify}
+      />
+    );
+  }
+
+  // ---------------------------------------------------------------- Payout history
+  if (active === "payouts") {
+    return (
+      <PayoutHistoryTab
+        payouts={payouts}
+        role={role}
+        demo={demo}
+        onRefresh={onChanged}
+        notify={notify}
+      />
+    );
+  }
+
+  // ---------------------------------------------------------------- Bank account
+  if (active === "bank") {
+    return (
+      <PayoutBankAccountTab
         role={role}
         demo={demo}
         onRefresh={onChanged}

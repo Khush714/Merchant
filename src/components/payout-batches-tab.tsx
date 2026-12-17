@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ArrowRight, CheckCircle2, Clock, CreditCard, Download, FileText, Info, RefreshCw } from "lucide-react";
+import { CreditCard, FileText, RefreshCw } from "lucide-react";
 import { api } from "@/components/dialogs";
 import { can, type AppRole } from "@/lib/roles";
 import { money, type PayoutBatch, type PayoutBatchLine } from "@/lib/types";
@@ -27,6 +27,8 @@ const STATUS_LABELS: Record<string, string> = {
   RECONCILIATION_REQUIRED: "Reconciliation needed",
 };
 
+type BatchDetail = PayoutBatch & { lines?: PayoutBatchLine[] };
+
 function statusBadge(status: string) {
   const tone = status === "PAID" ? "bg-green-100 text-green-800"
     : status === "FAILED" || status === "CANCELLED" ? "bg-red-100 text-red-800"
@@ -38,6 +40,8 @@ function statusBadge(status: string) {
 
 export function PayoutBatchesTab({ batches, role, demo, onRefresh, notify }: BatchesTabProps) {
   const [openBatch, setOpenBatch] = useState<PayoutBatch | null>(null);
+  const [batchLines, setBatchLines] = useState<PayoutBatchLine[] | null>(null);
+  const [linesLoading, setLinesLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const canRead = !demo && can(role, "settlements.read");
@@ -66,8 +70,25 @@ export function PayoutBatchesTab({ batches, role, demo, onRefresh, notify }: Bat
     );
   }
 
-  const handleOpenBatch = (batch: PayoutBatch) => {
-    setOpenBatch(openBatch?.id === batch.id ? null : batch);
+  const handleOpenBatch = async (batch: PayoutBatch) => {
+    if (openBatch?.id === batch.id) {
+      setOpenBatch(null);
+      setBatchLines(null);
+      return;
+    }
+    setOpenBatch(batch);
+    setBatchLines(null);
+    setLinesLoading(true);
+    try {
+      const detail = await api<BatchDetail>(`/api/merchant/settlement-batches/${encodeURIComponent(batch.id)}`);
+      setBatchLines(detail.lines ?? null);
+      if (detail) setOpenBatch({ ...batch, ...detail });
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not load batch details.");
+      setBatchLines([]);
+    } finally {
+      setLinesLoading(false);
+    }
   };
 
   return (
@@ -107,14 +128,14 @@ export function PayoutBatchesTab({ batches, role, demo, onRefresh, notify }: Bat
               <span>{money(batch.netCents)}</span>
               <span>{statusBadge(batch.status)}</span>
               <span>{batch.targetProcessingDate ?? "—"}</span>
-              <span>{batch.paidAt ? "Confirmed" : "—"}</span>
+              <span>{batch.paidAt ? new Date(batch.paidAt).toLocaleDateString("en-IN") : "—"}</span>
               <span>
                 <button
                   onClick={() => handleOpenBatch(batch)}
-                  disabled={openBatch?.id === batch.id}
+                  disabled={openBatch?.id === batch.id || linesLoading}
                   className="btn btn-outline"
                 >
-                  {openBatch?.id === batch.id ? "Closing…" : "View details"}
+                  {openBatch?.id === batch.id ? "Closing…" : linesLoading ? "Loading…" : "View details"}
                 </button>
               </span>
             </div>
@@ -150,12 +171,65 @@ export function PayoutBatchesTab({ batches, role, demo, onRefresh, notify }: Bat
               <strong>{new Date(openBatch.paidAt).toLocaleString("en-IN")}</strong>
             </div>
           )}
-          <button onClick={() => setOpenBatch(null)} className="btn btn-outline">Close details</button>
+          {openBatch.failureCode && (
+            <div className="finance-row negative">
+              <span>Failure</span>
+              <strong>{openBatch.failureCode}</strong>
+              <span className="ml-2 text-xs text-red-600">{openBatch.failureMessage ?? ""}</span>
+            </div>
+          )}
+          <button onClick={() => { setOpenBatch(null); setBatchLines(null); }} className="btn btn-outline">Close details</button>
 
-          {/* Order-level breakdown - would come from batch details API */}
+          {/* Order-level breakdown */}
           <div style={{ marginTop: 12 }}>
-            <h4 style={{ fontSize: "14px", fontWeight: 600, marginBottom: 8 }}>Order-level breakdown</h4>
-            <div className="info-box">Open the batch in Savour Marketplace admin to view order-level settlement lines.</div>
+            <h4 style={{ fontSize: "14px", fontWeight: 600, marginBottom: 8 }}>Order-level settlement lines</h4>
+            {linesLoading && <span className="revenue-updating">Loading settlement lines…</span>}
+            {batchLines === null && !linesLoading && (
+              <div className="info-box">Order-level lines are not available for this batch.</div>
+            )}
+            {batchLines && batchLines.length > 0 && (
+              <div className="finance-table" style={{ gridTemplateColumns: "100px 140px 120px 100px 100px 100px 100px 1fr" }}>
+                <div className="finance-table-head" style={{ display: "grid", gridTemplateColumns: "100px 120px 120px 100px 100px 100px 100px 1fr" }}>
+                  <span>Order</span>
+                  <span>Settlement ref</span>
+                  <span>Gross</span>
+                  <span>Commission</span>
+                  <span>Refunds</span>
+                  <span>Net</span>
+                  <span>Reserved</span>
+                  <span>Allocated</span>
+                </div>
+                {batchLines.map((line) => (
+                  <div className="finance-table-row" style={{ display: "grid", gridTemplateColumns: "100px 120px 120px 100px 100px 100px 100px 1fr" }} key={line.id}>
+                    <span><strong>#{line.marketplaceOrderId}</strong></span>
+                    <span>{line.settlementExternalId.slice(-8)}</span>
+                    <span>{money(line.grossCents)}</span>
+                    <span>&#8722;{money(line.commissionCents)}</span>
+                    <span>&#8722;{money(line.refundCents)}</span>
+                    <span>{money(line.netCents)}</span>
+                    <span>{money(line.reservedPaise)}</span>
+                    <span>{money(line.allocatedPaise)}</span>
+                  </div>
+                ))}
+                <div className="finance-table-row" style={{ display: "grid", gridTemplateColumns: "100px 120px 120px 100px 100px 100px 100px 1fr", fontWeight: 600, borderTop: "1px solid #e5e7eb", marginTop: 8, paddingTop: 8 }}>
+                  <span>Total</span>
+                  <span />
+                  <strong>{money(batchLines.reduce((s, l) => s + l.grossCents, 0))}</strong>
+                  <strong>&#8722;{money(batchLines.reduce((s, l) => s + l.commissionCents, 0))}</strong>
+                  <strong>&#8722;{money(batchLines.reduce((s, l) => s + l.refundCents, 0))}</strong>
+                  <strong>{money(batchLines.reduce((s, l) => s + l.netCents, 0))}</strong>
+                  <strong>{money(batchLines.reduce((s, l) => s + l.reservedPaise, 0))}</strong>
+                  <strong>{money(batchLines.reduce((s, l) => s + l.allocatedPaise, 0))}</strong>
+                </div>
+              </div>
+            )}
+            {batchLines && batchLines.length === 0 && (
+              <div className="empty-state">
+                <span className="empty-state"><FileText size={20} /></span>
+                <strong>No settlement lines</strong>
+                <p>This batch has no order-level allocations.</p>
+              </div>
+            )}
           </div>
         </div>
       )}
