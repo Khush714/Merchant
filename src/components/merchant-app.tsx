@@ -222,7 +222,18 @@ export default function MerchantApp() {
   useEffect(() => {
     let active = true;
     api<AuthData>("/api/auth")
-      .then((data) => { if (active && data.user) activate(data); })
+      .then((data) => {
+        if (active && data.user) {
+          activate(data);
+          // Fetch agreement status immediately after auth resolves so the
+          // agreement banner doesn’t flash while waiting for a separate effect.
+          if (!demo && data.business?.id) {
+            api<{ agreement: { status: "unsigned" | "reviewed" | "signed" | "activated" } | null }>("/api/merchant/agreement", { fresh: true })
+              .then((agreementData) => { if (active) setAgreementStatus(agreementData.agreement?.status ?? null); })
+              .catch(() => { if (active) setAgreementStatus(null); });
+          }
+        }
+      })
       .catch(() => { if (active) setSyncError("Couldn’t reach the server. Try again when you’re online."); })
       .finally(() => { if (active) setAuthChecked(true); });
     return () => { active = false; };
@@ -1067,7 +1078,7 @@ export default function MerchantApp() {
           <div className="page-intro home-intro"><div><div className="eyebrow">YOUR BUSINESS AT A GLANCE <span>✳</span></div><h1 suppressHydrationWarning>{greeting()}{business?.ownerName ? `, ${business.ownerName.split(" ")[0]}` : ""} <span className="wave">✦</span></h1><p>Here’s what’s happening at <strong>{name}</strong> today.</p></div><div className="date-chip" suppressHydrationWarning><Clock3 size={16} /> {dateLabel}</div></div>
           {(!business || business.approvalStatus === "draft") && !demo && <div className="setup-banner"><div><strong>Let’s get your business ready.</strong><span>Finish your details and add your first menu item to get started.</span></div><button className="btn btn-primary" onClick={() => setSetupOpen(true)}>Continue setup <ArrowRight size={15} /></button></div>}
           {business?.approvalStatus === "pending" && !demo && <div className="approval-banner"><Info size={18} /><div><strong>Your listing is pending review</strong><span>You can set up your menu while your business awaits approval. It isn’t visible to customers yet.</span></div></div>}
-          {!demo && business?.approvalStatus === "approved" && agreementStatus !== "signed" && agreementStatus !== "activated" && <div className="approval-banner"><Info size={18} /><div><strong>Complete the partner agreement before accepting orders.</strong><span>Generate, review and sign the Savour Restaurant Partner Agreement in Compliance → Agreement. New orders stay blocked until it is executed.</span></div><button className="btn btn-primary" onClick={() => navigate("compliance")}>Go to agreement <ArrowRight size={15} /></button></div>}
+          {!demo && business?.approvalStatus === "approved" && (agreementStatus === "unsigned" || agreementStatus === "reviewed") && <div className="approval-banner"><Info size={18} /><div><strong>Complete the partner agreement before accepting orders.</strong><span>Generate, review and sign the Savour Restaurant Partner Agreement in Compliance → Agreement. New orders stay blocked until it is executed.</span></div><button className="btn btn-primary" onClick={() => navigate("compliance")}>Go to agreement <ArrowRight size={15} /></button></div>}
           {vendor && <div className="vendor-store-bar"><div><strong>Your store is {accepting ? "open" : "offline"}</strong><p>{accepting ? "You’re accepting new orders" : pauseState?.closed ? `${pauseState.reason || "Paused"}${pauseState.until ? ` · reopens ${new Date(pauseState.until).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST` : ""}` : "Not accepting new orders right now"}</p></div>{storeSwitch}</div>}
           <div className={`metrics-grid ${vendor ? "vendor-metrics" : ""}`}><Metric icon={<CircleDollarSign size={21} />} tone="red" title="Today’s sales" value={money(stats.todaySales)} detail="Gross value of completed orders" /><Metric icon={<ShoppingBag size={21} />} tone="blue" title="Total orders" value={String(stats.todayOrders).padStart(2, "0")} detail="Marketplace orders today" /><Metric icon={<BellRing size={21} />} tone="amber" title="New orders" value={String(stats.counts.new).padStart(2, "0")} detail="Waiting for your response" accent={stats.counts.new > 0} />{vendor && <Metric icon={<ChefHat size={21} />} tone="blue" title="Preparing" value={String(stats.counts.accepted + stats.counts.preparing).padStart(2, "0")} detail="Orders in the kitchen" />}<Metric icon={<PackageCheck size={21} />} tone="green" title="Ready for handoff" value={String(stats.counts.ready).padStart(2, "0")} detail="Ready for handoff" /><Metric icon={<Star size={21} />} tone="amber" title="Customer rating" value={stats.feedback.available && stats.feedback.averageRating !== null ? stats.feedback.averageRating.toFixed(1) : "—"} detail={stats.feedback.available ? `${stats.feedback.reviewCount} reviews · last ${stats.feedback.windowDays} days` : "Not published by Marketplace"} /></div>
           <div className={`dashboard-columns ${vendor ? "vendor-dashboard" : ""}`}><section className="live-section"><div className="section-header"><div><div className="title-line"><h2>Live orders</h2><span className="live-indicator"><span /> LIVE</span></div><p>Keep things moving, one order at a time.</p></div><button className="text-link" onClick={() => navigate("orders")}>View all orders <ArrowRight size={16} /></button></div>
