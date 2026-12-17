@@ -1065,29 +1065,11 @@ export default function MerchantApp() {
             </div>
           </header>
           <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", flex: 1, width: "100%" }}>
-            <div style={{ position: "relative", width: 112, height: 112, willChange: "transform" }}>
-              <svg width="112" height="112" viewBox="0 0 112 112" style={{ transform: "rotate(-90deg)", willChange: "transform" }}>
-                <defs>
-                  <linearGradient id="premium-gradient" x1="0%" y1="0%" x2="100%" y2="0%">
-                    <stop offset="0%" stopColor="#15803d" />
-                    <stop offset="35%" stopColor="#0ea5e9" />
-                    <stop offset="100%" stopColor="#7c3aed" />
-                  </linearGradient>
-                </defs>
-                <circle cx="56" cy="56" r="44" fill="none" stroke="#e2e8f0" strokeWidth="8" />
-                <circle
-                  cx="56"
-                  cy="56"
-                  r="44"
-                  fill="none"
-                  stroke="url(#premium-gradient)"
-                  strokeWidth="8"
-                  strokeLinecap="round"
-                  strokeDasharray="276"
-                  strokeDashoffset="276"
-                  style={{ animation: "premium-dash 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite" }}
-                />
-              </svg>
+            <div className="premium-loader-wrapper">
+              <div className="premium-loader-ring">
+                <div className="premium-loader-circle"></div>
+                <div className="premium-loader-fill"></div>
+              </div>
             </div>
             <div style={{ marginTop: 28, textAlign: "center" }}>
               <strong style={{ fontSize: "19px", fontWeight: 600, letterSpacing: "-0.02em", color: "#0f172a", fontFamily: "ui-serif, Georgia, Cambria, 'Times New Roman', serif" }}>
@@ -1110,10 +1092,62 @@ export default function MerchantApp() {
               />
             </div>
             <style>{`
-              @keyframes premium-dash {
-                0% { stroke-dashoffset: 276; }
-                50% { stroke-dashoffset: 80; }
-                100% { stroke-dashoffset: 276; }
+              .premium-loader-wrapper {
+                position: relative;
+                width: 112px;
+                height: 112px;
+              }
+              .premium-loader-ring {
+                width: 100%;
+                height: 100%;
+                border-radius: 50%;
+                border: 8px solid #e2e8f0;
+                position: relative;
+              }
+              .premium-loader-circle {
+                position: absolute;
+                top: 8px;
+                left: 8px;
+                right: 8px;
+                bottom: 8px;
+                border-radius: 50%;
+                border: 8px solid transparent;
+                border-top-color: #15803d;
+                border-right-color: #0ea5e9;
+                border-bottom-color: #7c3aed;
+                border-left-color: transparent;
+                animation: premium-spin 1.4s linear infinite;
+              }
+              .premium-loader-fill {
+                position: absolute;
+                top: 0;
+                left: 0;
+                right: 0;
+                bottom: 0;
+                border-radius: 50%;
+                clip: rect(0, 56px, 56px, 28px);
+                animation: premium-fill 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+              }
+              .premium-loader-fill::after {
+                content: '';
+                position: absolute;
+                top: -8px;
+                left: -8px;
+                right: -8px;
+                bottom: -8px;
+                border-radius: 50%;
+                border: 8px solid transparent;
+                border-top-color: #15803d;
+                border-right-color: #0ea5e9;
+                border-bottom-color: #7c3aed;
+                border-left-color: transparent;
+              }
+              @keyframes premium-spin {
+                to { transform: rotate(360deg); }
+              }
+              @keyframes premium-fill {
+                0% { transform: rotate(0deg); }
+                100% { transform: rotate(360deg); }
               }
               @keyframes premium-shimmer {
                 0% { background-position: 200% 0%; }
