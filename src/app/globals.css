@@ -201,3 +201,12 @@
 @media(max-width:700px){.gst-choice-grid{grid-template-columns:1fr}.gst-registration-row{align-items:flex-start}.gst-settings{padding:17px}.gst-form>.btn{min-height:42px}}
 
 .order-saving{display:inline-flex;align-items:center;border-radius:5px;padding:5px 7px;background:#f3f5f2;color:#78867d;font-size:9px;font-weight:700;}
+
+/* CSP-compatible workspace loading animation */
+.workspace-loading{padding:60px 20px;color:#6b7280;font-size:14px;text-align:center}
+.workspace-loading-content{display:inline-flex;flex-direction:column;align-items:center;justify-content:center}
+.workspace-loading-spinner{animation:workspace-spinner-rotate 1.2s linear infinite}
+.workspace-loading-dash{animation:workspace-spinner-dash 1.2s ease-in-out infinite}
+.workspace-loading-label{margin-top:12px;font-size:14px;font-weight:500;color:#374151}
+@keyframes workspace-spinner-rotate{to{transform:rotate(360deg)}}
+@keyframes workspace-spinner-dash{0%{stroke-dashoffset:62.8}50%{stroke-dashoffset:15.7}100%{stroke-dashoffset:62.8}}
