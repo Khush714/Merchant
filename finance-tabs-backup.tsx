@@ -475,7 +475,7 @@ function PayoutAutomationPanel({ data, batch, canWrite, busy, confirming, onConf
 }) {
   const settings = data?.settings;
   const preview = data?.preview ?? null;
-  const [cycle, setCycle] = useState<PayoutCycle>(settings?.cycle ?? "weekly");
+  const [cycle, setCycle] = useState<PayoutCycle>(settings?.cycle ?? "WEEKLY");
   const [enabled, setEnabled] = useState(settings?.enabled ?? false);
   if (!data || !settings) return <section className="panel item-report" style={{ marginBottom: 14 }}>
     <div className="section-heading"><div><h3>Automatic owner payouts</h3><p>Cadence and money preview come from Marketplace. Nothing here moves money.</p></div><span className="settings-icon"><ShieldCheck size={20} /></span></div>

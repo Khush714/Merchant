@@ -11,7 +11,7 @@ export class PayoutAutomationPayloadError extends Error {
   }
 }
 
-export const PAYOUT_CYCLES = ["weekly", "fortnightly", "monthly"] as const;
+export const PAYOUT_CYCLES = ["DAILY", "T1", "T2", "WEEKLY"] as const;
 export type PayoutCycle = (typeof PAYOUT_CYCLES)[number];
 
 export type PayoutSettingsDto = {
@@ -98,7 +98,7 @@ function iso(value: unknown, label: string, nullable = false): string | null {
 export function normalizePayoutCycle(value: unknown): PayoutCycle {
   const cycle = text(value, "payout cycle", 20, true).toLowerCase();
   if (!(PAYOUT_CYCLES as readonly string[]).includes(cycle)) {
-    throw new PayoutAutomationPayloadError("Choose weekly, fortnightly or monthly payouts.");
+    throw new PayoutAutomationPayloadError("Choose Daily, T+1, T+2 or Weekly payouts.");
   }
   return cycle as PayoutCycle;
 }

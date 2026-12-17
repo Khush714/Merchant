@@ -36,6 +36,28 @@ type AgreementView = {
   updatedAt: string;
 };
 
+/** Values prefilled from the restaurant's existing business / compliance / user records. */
+type AgreementPrefill = {
+  ownerName: string;
+  restaurantName: string;
+  tradingName: string;
+  businessAddress: string;
+  pan: string;
+  gstin: string;
+  fssaiNumber: string;
+  email: string;
+  mobile: string;
+  bankAccountHolder: string;
+  bankAccountNumber: string;
+  ifsc: string;
+  commissionRatePercent: string;
+  subscriptionFeePaise: string;
+  settlementCycle: string;
+  settlementMethod: string;
+  deliveryModel: string;
+  effectiveDate: string;
+};
+
 type AgreementEventView = {
   id: number;
   event: string;
@@ -126,40 +148,41 @@ export function AgreementFlow({
   const [loadFailed, setLoadFailed] = useState(false);
   const [message, setMessage] = useState("");
 
-  const [step, setStepLocal] = useState<Step>("details");
-
-  function prefetchForm(a: AgreementView) {
-    setForm({
-      ownerName: a.ownerName,
-      restaurantName: a.restaurantName,
-      tradingName: a.tradingName,
-      businessAddress: a.businessAddress,
-      pan: a.pan,
-      gstin: a.gstin,
-      fssaiNumber: a.fssaiNumber,
-      email: a.email,
-      mobile: a.mobile,
-      bankAccountHolder: a.bankAccountHolder,
-      bankAccountNumber: a.bankAccountNumber,
-      ifsc: a.ifsc,
-      commissionRatePercent: String(a.commissionRateBps / 100),
-      subscriptionFeePaise: String(a.subscriptionFeePaise),
-      settlementCycle: a.settlementCycle,
-      settlementMethod: a.settlementMethod,
-      deliveryModel: a.deliveryModel,
-      effectiveDate: a.createdAt.slice(0, 10),
-    });
-  }
-
   const load = useCallback(async () => {
     setLoading(true);
     setLoadFailed(false);
     try {
-      const data = await api<{ agreement: AgreementView | null; events: AgreementEventView[] }>("/api/merchant/agreement", { fresh: true });
+      const data = await api<{ agreement: AgreementView | null; events: AgreementEventView[]; prefill: AgreementPrefill }>("/api/merchant/agreement");
       setAgreement(data.agreement ?? null);
       setEvents(data.events ?? []);
       setStepLocal(data.agreement ? stepForStatus(data.agreement.status) : "details");
-      if (data.agreement) prefetchForm(data.agreement);
+
+      // Prefill from the existing agreement record when one exists, otherwise
+      // autofill from the restaurant's existing business / compliance records.
+      const source: AgreementPrefill = data.agreement
+        ? {
+            ownerName: data.agreement.ownerName,
+            restaurantName: data.agreement.restaurantName,
+            tradingName: data.agreement.tradingName,
+            businessAddress: data.agreement.businessAddress,
+            pan: data.agreement.pan,
+            gstin: data.agreement.gstin,
+            fssaiNumber: data.agreement.fssaiNumber,
+            email: data.agreement.email,
+            mobile: data.agreement.mobile,
+            bankAccountHolder: data.agreement.bankAccountHolder,
+            bankAccountNumber: data.agreement.bankAccountNumber,
+            ifsc: data.agreement.ifsc,
+            commissionRatePercent: String(data.agreement.commissionRateBps / 100),
+            subscriptionFeePaise: String(data.agreement.subscriptionFeePaise),
+            settlementCycle: data.agreement.settlementCycle,
+            settlementMethod: data.agreement.settlementMethod,
+            deliveryModel: data.agreement.deliveryModel,
+            effectiveDate: data.agreement.createdAt.slice(0, 10),
+          }
+        : data.prefill;
+
+      prefetchForm(source);
       setError("");
     } catch (cause) {
       setLoadFailed(true);
@@ -168,6 +191,31 @@ export function AgreementFlow({
       setLoading(false);
     }
   }, []);
+
+  const [step, setStepLocal] = useState<Step>("details");
+
+  const prefetchForm = (source: AgreementPrefill) => {
+    setForm({
+      ownerName: source.ownerName,
+      restaurantName: source.restaurantName,
+      tradingName: source.tradingName,
+      businessAddress: source.businessAddress,
+      pan: source.pan,
+      gstin: source.gstin,
+      fssaiNumber: source.fssaiNumber,
+      email: source.email,
+      mobile: source.mobile,
+      bankAccountHolder: source.bankAccountHolder,
+      bankAccountNumber: source.bankAccountNumber,
+      ifsc: source.ifsc,
+      commissionRatePercent: source.commissionRatePercent,
+      subscriptionFeePaise: source.subscriptionFeePaise,
+      settlementCycle: source.settlementCycle,
+      settlementMethod: source.settlementMethod,
+      deliveryModel: source.deliveryModel,
+      effectiveDate: source.effectiveDate,
+    });
+  }
 
   useEffect(() => {
     if (demo) return;

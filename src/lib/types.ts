@@ -236,6 +236,96 @@ export type PayoutRecord = {
 
 export type PayoutInbox = { available: boolean; notice: string; payouts: PayoutRecord[]; summary: { totalPaise: number; completedPaise: number; unallocatedPaise: number } };
 
+export type PayoutCycle = "DAILY" | "T1" | "T2" | "WEEKLY";
+
+export type PayoutSchedule = {
+  id: number;
+  restaurantId: number;
+  cycle: PayoutCycle;
+  weeklyDay: string;
+  status: string;
+  version: number;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  approvedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type PayoutScheduleRequest = {
+  id: number;
+  restaurantId: number;
+  currentScheduleId: number | null;
+  requestedCycle: PayoutCycle;
+  requestedWeeklyDay: string | null;
+  requestedEffectiveAt: string | null;
+  requestedBy: string;
+  reason: string | null;
+  idempotencyKey: string;
+  decision: string | null;
+  decisionReason: string | null;
+  eligibilitySnapshot: Record<string, unknown>;
+  policyVersion: string | null;
+  reviewedBy: string | null;
+  decidedAt: string | null;
+  createdAt: string;
+};
+
+export type PayoutBatch = {
+  id: string;
+  restaurantId: number;
+  reference: string;
+  idempotencyKey: string;
+  cycle: PayoutCycle;
+  status: string;
+  periodStart: string;
+  periodEnd: string;
+  targetProcessingDate: string | null;
+  actualProcessingDate: string | null;
+  batchType: string;
+  grossCents: number;
+  commissionCents: number;
+  refundCents: number;
+  adjustmentCents: number;
+  netCents: number;
+  lineCount: number;
+  checksum: string;
+  approvedAt: string | null;
+  paidAt: string | null;
+  failureCode: string | null;
+  failureMessage: string | null;
+  scheduleId: number | null;
+  scheduleVersion: number | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type PayoutBatchLine = {
+  id: number;
+  batchId: string;
+  settlementExternalId: string;
+  marketplaceOrderId: string;
+  grossCents: number;
+  commissionCents: number;
+  refundCents: number;
+  adjustmentCents: number;
+  netCents: number;
+  currency: string;
+  capturedAt: string;
+  settlementVersion: number | null;
+  reservedPaise: number;
+  allocatedPaise: number;
+  createdAt: string;
+};
+
+export type PayoutBalance = {
+  pending: number;
+  available: number;
+  reserved: number;
+  processing: number;
+  lifetimeSettled: number;
+};
+
 export type ReconciliationExceptionRecord = {
   id: string;
   kind: string;
