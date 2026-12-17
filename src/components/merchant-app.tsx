@@ -1085,7 +1085,7 @@ export default function MerchantApp() {
                   strokeLinecap="round"
                   strokeDasharray="276"
                   strokeDashoffset="276"
-                  className="premium-ring-dash"
+                  style={{ animation: "premium-dash 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite" }}
                 />
               </svg>
             </div>
@@ -1098,20 +1098,26 @@ export default function MerchantApp() {
               </div>
             </div>
             <div style={{ marginTop: 40, width: 260, height: 5, background: "#e2e8f0", borderRadius: "3px", overflow: "hidden" }}>
-              <div style={{ height: "100%", background: "linear-gradient(90deg, #15803d, #0ea5e9, #7c3aed)", width: "70%", borderRadius: "3px", animation: "premium-shimmer 2.2s ease-in-out infinite" }} />
+              <div
+                style={{
+                  height: "100%",
+                  background: "linear-gradient(90deg, transparent, #15803d, #0ea5e9, #7c3aed, transparent)",
+                  backgroundSize: "400% 400%",
+                  width: "100%",
+                  borderRadius: "3px",
+                  animation: "premium-shimmer 2.2s ease-in-out infinite",
+                }}
+              />
             </div>
             <style>{`
-              .premium-ring-dash {
-                animation: premium-dash 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-              }
               @keyframes premium-dash {
-                0% { strokeDashoffset: 276; }
-                40% { strokeDashoffset: 120; }
-                100% { strokeDashoffset: 276; }
+                0% { stroke-dashoffset: 276; }
+                50% { stroke-dashoffset: 80; }
+                100% { stroke-dashoffset: 276; }
               }
               @keyframes premium-shimmer {
-                0% { transform: translateX(-100%); }
-                100% { transform: translateX(100%); }
+                0% { background-position: 200% 0%; }
+                100% { background-position: -200% 0%; }
               }
             `}</style>
           </div>
