@@ -1061,9 +1061,42 @@ export default function MerchantApp() {
               <div><strong>savour<span>.</span></strong><small>PARTNER</small></div>
             </div>
           </header>
-          <div className="main-area" style={{ padding: "40px 20px", color: "#6b7280", fontSize: "14px", textAlign: "center" }}>
-            <Clock3 size={24} style={{ marginBottom: 8, color: "#9ca3af" }} />
-            <div>Loading workspace…</div>
+          <div className="main-area" style={{ padding: "60px 20px", color: "#6b7280", fontSize: "14px", textAlign: "center" }}>
+            <div style={{ display: "inline-flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
+              <svg
+                width="48"
+                height="48"
+                viewBox="0 0 48 48"
+                style={{ animation: "rotate 1.2s linear infinite" }}
+              >
+                <circle
+                  cx="24"
+                  cy="24"
+                  r="20"
+                  fill="none"
+                  stroke="#e5e7eb"
+                  strokeWidth="3.5"
+                />
+                <circle
+                  cx="24"
+                  cy="24"
+                  r="20"
+                  fill="none"
+                  stroke="#2563eb"
+                  strokeWidth="3.5"
+                  strokeDasharray="62.8"
+                  strokeDashoffset="31.4"
+                  style={{ animation: "dash 1.2s ease-in-out infinite" }}
+                />
+              </svg>
+              <div style={{ marginTop: 12, fontSize: "14px", fontWeight: 500, color: "#374151" }}>
+                Loading workspace…
+              </div>
+            </div>
+            <style>{`
+              @keyframes rotate { to { transform: rotate(360deg); } }
+              @keyframes dash { 0% { strokeDashoffset: 62.8; } 50% { strokeDashoffset: 15.7; } 100% { strokeDashoffset: 62.8; } }
+            `}</style>
           </div>
         </main>
       </div>
