@@ -1049,26 +1049,76 @@ export default function MerchantApp() {
   const overflowItems = <>{visibleOverflowNav.map(({ id, label, icon: Icon }) => <button key={id} className={`nav-subitem ${page === id ? "active" : ""}`} onClick={() => { setOverflowOpen(false); navigate(id); }}><Icon size={16} /><span>{vendor && id === "more" ? "Business settings" : label}</span></button>)}<button className="nav-subitem" onClick={() => { setOverflowOpen(false); setHelpOpen(true); }}><Headphones size={16} /><span>Help &amp; support</span></button></>;
   const outletMenu = outletMenuOpen && !demo && businesses.length > 1 ? <><button className="outlet-menu-backdrop" aria-label="Close outlet menu" onClick={() => setOutletMenuOpen(false)} /><div className="outlet-menu" role="menu"><div className="outlet-menu-head">Your outlets</div>{businesses.map((option) => <button key={option.id} role="menuitem" className={`outlet-menu-item ${option.id === business?.id ? "active" : ""}`} disabled={switchingOutlet} onClick={() => void switchOutlet(option.id)}><span className="store-avatar small-avatar">{initials(option.name)}</span><span className="outlet-menu-text"><strong>{option.name || "Unnamed outlet"}</strong><small>{option.linked ? "Marketplace connected" : "Not connected"}</small></span>{option.id === business?.id && <Check size={16} />}</button>)}{role === "owner" && <button className="outlet-menu-add" onClick={() => { setOutletMenuOpen(false); setAddOutletOpen(true); }}><Plus size={15} /> Add outlet</button>}<div className="outlet-menu-divider" /><button className="outlet-menu-account" onClick={() => { setOutletMenuOpen(false); setProfileOpen(true); }}>Account &amp; settings</button></div></> : null;
 
-  // Render a minimal header skeleton until the auth session resolves, so the
+  // Render a premium skeleton until the auth session resolves, so the
   // app never flashes sample/demo data before switching to the real workspace.
   if (!authChecked) {
     return (
-      <div className="app-shell">
-        <main className="main-area">
-          <header className="topbar app-header">
-            <div className="brand header-brand">
-              <span className="brand-mark"><UtensilsCrossed size={20} strokeWidth={2.4} /></span>
-              <div><strong>savour<span>.</span></strong><small>PARTNER</small></div>
+      <div className="app-shell" style={{ minHeight: "100vh", background: "linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%)" }}>
+        <main className="main-area" style={{ padding: 0, margin: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
+          <header className="topbar app-header" style={{ padding: "24px 20px", borderBottom: "1px solid #e2e8f0", background: "rgba(255,255,255,0.7)", backdropFilter: "blur(12px)", position: "sticky", top: 0, zIndex: 10 }}>
+            <div className="brand header-brand" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <span className="brand-mark"><UtensilsCrossed size={22} strokeWidth={2.4} style={{ color: "#15803d" }} /></span>
+              <div>
+                <strong style={{ fontSize: "20px", letterSpacing: "-0.02em", color: "#0f172a", fontFamily: "ui-serif, Georgia, Cambria, 'Times New Roman', serif" }}>savour<span style={{ fontWeight: 400, color: "#64748b" }}>.</span></strong>
+                <small style={{ fontSize: "10px", letterSpacing: "0.18em", textTransform: "uppercase", color: "#94a3b8" }}>PARTNER</small>
+              </div>
             </div>
           </header>
-          <div className="main-area workspace-loading">
-            <div className="workspace-loading-content">
-              <svg width="48" height="48" viewBox="0 0 48 48" className="workspace-loading-spinner" aria-hidden="true">
-                <circle cx="24" cy="24" r="20" fill="none" stroke="#e5e7eb" strokeWidth="3.5" />
-                <circle cx="24" cy="24" r="20" fill="none" stroke="#2563eb" strokeWidth="3.5" strokeDasharray="62.8" className="workspace-loading-dash" />
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", flex: 1, width: "100%" }}>
+            <div style={{ position: "relative", width: 96, height: 96 }}>
+              <svg width="96" height="96" viewBox="0 0 96 96" style={{ transform: "rotate(-90deg)" }}>
+                <defs>
+                  <linearGradient id="premium-gradient" x1="0%" y1="0%" x2="100%" y2="0%">
+                    <stop offset="0%" stopColor="#15803d" />
+                    <stop offset="40%" stopColor="#0ea5e9" />
+                    <stop offset="100%" stopColor="#7c3aed" />
+                  </linearGradient>
+                </defs>
+                <circle cx="48" cy="48" r="38" fill="none" stroke="#e2e8f0" strokeWidth="8" />
+                <circle
+                  cx="48"
+                  cy="48"
+                  r="38"
+                  fill="none"
+                  stroke="url(#premium-gradient)"
+                  strokeWidth="8"
+                  strokeLinecap="round"
+                  strokeDasharray="238"
+                  strokeDashoffset="238"
+                  style={{ animation: "premium-dash 1.5s ease-in-out infinite" }}
+                />
+                <animateTransform
+                  attributeName="transform"
+                  type="rotate"
+                  from="0 48 48"
+                  to="360 48 48"
+                  dur="1.4s"
+                  repeatCount="indefinite"
+                />
               </svg>
-              <div className="workspace-loading-label">Loading workspace…</div>
             </div>
+            <div style={{ marginTop: 24, textAlign: "center" }}>
+              <strong style={{ fontSize: "18px", fontWeight: 600, letterSpacing: "-0.01em", color: "#0f172a", fontFamily: "ui-serif, Georgia, Cambria, 'Times New Roman', serif" }}>
+                Loading workspace…
+              </strong>
+              <div style={{ marginTop: 8, fontSize: "13px", letterSpacing: "0.06em", textTransform: "uppercase", color: "#64748b", fontFamily: "ui-sans-serif, system-ui, -apple-system, sans-serif" }}>
+                Preparing your restaurant dashboard
+              </div>
+            </div>
+            <div style={{ marginTop: 32, width: 200, height: 4, background: "#e2e8f0", borderRadius: "2px", overflow: "hidden" }}>
+              <div style={{ height: "100%", background: "linear-gradient(90deg, transparent, #15803d, #0ea5e9, transparent)", width: "60%", animation: "shimmer 2s ease-in-out infinite" }} />
+            </div>
+            <style>{`
+              @keyframes premium-dash {
+                0% { strokeDashoffset: 238; }
+                50% { strokeDashoffset: 80; }
+                100% { strokeDashoffset: 238; }
+              }
+              @keyframes shimmer {
+                0% { transform: translateX(-100%); }
+                100% { transform: translateX(100%); }
+              }
+            `}</style>
           </div>
         </main>
       </div>
