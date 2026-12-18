@@ -210,3 +210,38 @@
 .workspace-loading-label{margin-top:12px;font-size:14px;font-weight:500;color:#374151}
 @keyframes workspace-spinner-rotate{to{transform:rotate(360deg)}}
 @keyframes workspace-spinner-dash{0%{stroke-dashoffset:62.8}50%{stroke-dashoffset:15.7}100%{stroke-dashoffset:62.8}}
+
+/* Payout schedule change history */
+.change-history-table {
+  width: 100%;
+  overflow-x: auto;
+}
+.change-history-table .finance-table-head,
+.change-history-table .finance-table-row {
+  grid-template-columns:
+    minmax(145px, 1.1fr)
+    minmax(90px, 0.75fr)
+    minmax(125px, 1fr)
+    minmax(125px, 1fr)
+    minmax(180px, 1.6fr);
+  gap: 12px;
+}
+.change-history-table .finance-table-head > span,
+.change-history-table .finance-table-row > span {
+  min-width: 0;
+  text-align: left;
+}
+.change-history-table .finance-table-row > span:nth-child(3),
+.change-history-table .finance-table-row > span:nth-child(4) {
+  white-space: nowrap;
+}
+.change-history-table .finance-table-row > span:last-child {
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+@media (max-width: 700px) {
+  .change-history-table .finance-table-head,
+  .change-history-table .finance-table-row {
+    min-width: 820px;
+  }
+}

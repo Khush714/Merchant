@@ -11,6 +11,7 @@ import { PaymentCheckoutModal } from "@/components/payment-checkout";
 import { BusinessSettings } from "@/components/business-settings";
 import { FinanceTabs, type EarningsTab } from "@/components/finance-tabs";
 import { ServiceSettings } from "@/components/service-settings";
+import premiumLoaderStyles from "./premium-loader.module.css";
 import { buildAdvancedAnalytics } from "@/lib/analytics-core";
 import { Compliance } from "@/components/compliance";
 import { KotCard } from "@/components/kot-card";
@@ -1065,10 +1066,10 @@ export default function MerchantApp() {
             </div>
           </header>
           <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", flex: 1, width: "100%" }}>
-            <div className="premium-loader-wrapper">
-              <div className="premium-loader-ring">
-                <div className="premium-loader-circle"></div>
-                <div className="premium-loader-fill"></div>
+            <div className={premiumLoaderStyles.premiumLoaderWrapper}>
+              <div className={premiumLoaderStyles.premiumLoaderRing}>
+                <div className={premiumLoaderStyles.premiumLoaderCircle}></div>
+                <div className={premiumLoaderStyles.premiumLoaderFill}></div>
               </div>
             </div>
             <div style={{ marginTop: 28, textAlign: "center" }}>
@@ -1080,80 +1081,8 @@ export default function MerchantApp() {
               </div>
             </div>
             <div style={{ marginTop: 40, width: 260, height: 5, background: "#e2e8f0", borderRadius: "3px", overflow: "hidden" }}>
-              <div
-                style={{
-                  height: "100%",
-                  background: "linear-gradient(90deg, transparent, #15803d, #0ea5e9, #7c3aed, transparent)",
-                  backgroundSize: "400% 400%",
-                  width: "100%",
-                  borderRadius: "3px",
-                  animation: "premium-shimmer 2.2s ease-in-out infinite",
-                }}
-              />
+              <div className={premiumLoaderStyles.premiumShimmerBar} />
             </div>
-            <style>{`
-              .premium-loader-wrapper {
-                position: relative;
-                width: 112px;
-                height: 112px;
-              }
-              .premium-loader-ring {
-                width: 100%;
-                height: 100%;
-                border-radius: 50%;
-                border: 8px solid #e2e8f0;
-                position: relative;
-              }
-              .premium-loader-circle {
-                position: absolute;
-                top: 8px;
-                left: 8px;
-                right: 8px;
-                bottom: 8px;
-                border-radius: 50%;
-                border: 8px solid transparent;
-                border-top-color: #15803d;
-                border-right-color: #0ea5e9;
-                border-bottom-color: #7c3aed;
-                border-left-color: transparent;
-                animation: premium-spin 1.4s linear infinite;
-              }
-              .premium-loader-fill {
-                position: absolute;
-                top: 0;
-                left: 0;
-                right: 0;
-                bottom: 0;
-                border-radius: 50%;
-                clip: rect(0, 56px, 56px, 28px);
-                animation: premium-fill 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-              }
-              .premium-loader-fill::after {
-                content: '';
-                position: absolute;
-                top: -8px;
-                left: -8px;
-                right: -8px;
-                bottom: -8px;
-                border-radius: 50%;
-                border: 8px solid transparent;
-                border-top-color: #15803d;
-                border-right-color: #0ea5e9;
-                border-bottom-color: #7c3aed;
-                border-left-color: transparent;
-              }
-              @keyframes premium-spin {
-                to { transform: rotate(360deg); }
-              }
-              @keyframes premium-fill {
-                0% { transform: rotate(0deg); }
-                100% { transform: rotate(360deg); }
-              }
-              @keyframes premium-shimmer {
-                0% { background-position: 200% 0%; }
-                100% { background-position: -200% 0%; }
-              }
-            `}</style>
           </div>
         </main>
       </div>

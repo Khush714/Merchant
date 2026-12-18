@@ -23,9 +23,6 @@ const CYCLE_LABELS: Record<string, string> = {
   WEEKLY: "Weekly (Friday)",
 };
 
-// Single source of truth for the change-history table columns so the header
-// and every row stay perfectly aligned.
-const CHANGE_HISTORY_COLUMNS = "120px 120px 120px 140px 1fr";
 
 function statusBadge(status: string) {
   const tone = status === "active" ? "bg-green-100 text-green-800"
@@ -212,8 +209,8 @@ export function PayoutScheduleTab({ schedule, scheduleRequests, balance, role, d
             <div><h3>Change history</h3><p>Your payout cycle change requests.</p></div>
             <span className="settings-icon"><Clock size={20} /></span>
           </div>
-          <div className="finance-table" style={{ gridTemplateColumns: CHANGE_HISTORY_COLUMNS }}>
-            <div className="finance-table-head" style={{ display: "grid", gridTemplateColumns: CHANGE_HISTORY_COLUMNS }}>
+          <div className="finance-table change-history-table">
+            <div className="finance-table-head">
               <span>Requested cycle</span>
               <span>Decision</span>
               <span>Effective date</span>
@@ -221,7 +218,7 @@ export function PayoutScheduleTab({ schedule, scheduleRequests, balance, role, d
               <span>Reason</span>
             </div>
             {scheduleRequests.map((req) => (
-              <div className="finance-table-row" style={{ display: "grid", gridTemplateColumns: CHANGE_HISTORY_COLUMNS }} key={req.id}>
+              <div className="finance-table-row" key={req.id}>
                 <span><strong>{CYCLE_LABELS[req.requestedCycle]}</strong>{req.requestedWeeklyDay ? ` · ${req.requestedWeeklyDay}` : ""}</span>
                 <span>{req.decision ?? "Pending"}</span>
                 <span>{req.requestedEffectiveAt ?? "—"}</span>
