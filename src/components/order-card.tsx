@@ -82,15 +82,17 @@ export const OrderCard = memo(function OrderCard({ order, onAction, onDetails, o
     <div className="order-actions">
       {visibleActions.map((action) => (
         action === "RECORD_BOOKING" && canSendViaRapido
-          ? <button key={action} className="btn btn-primary full" disabled={busy} onClick={() => onSendViaRapido?.(order)}><Bike size={16} /> Send via Rapido</button>
+          ? <button key={action} className="btn btn-primary full" disabled={busy} onClick={() => onSendViaRapido?.(order)}>{busy ? <span className="btn-loading" aria-hidden="true"></span> : <Bike size={16} />}{busy ? "Processing…" : "Send via Rapido"}</button>
           : <button
             key={action}
             className={`btn ${action === "ACCEPT" || action === "START_PREPARING" || action === "MARK_READY" || action === "CONFIRM_PICKUP" || action === "CONFIRM_DELIVERY" || action === "COMPLETE_PICKUP" || action === "RECORD_BOOKING" ? "btn-primary" : action === "CANCEL" || action === "REJECT" ? "btn-ghost" : "btn-outline"} full`}
             disabled={busy}
             onClick={() => onAction(order, action)}
           >
-            {action === "ACCEPT" ? <ArrowRight size={16} /> : action === "START_PREPARING" ? <ChefHat size={16} /> : action === "CONFIRM_DELIVERY" ? <Check size={16} /> : action === "COMPLETE_PICKUP" ? <ShoppingBag size={16} /> : null}
-            {actionLabels[action] ?? action}
+            {busy
+              ? <span className="btn-loading" aria-hidden="true"></span>
+              : action === "ACCEPT" ? <ArrowRight size={16} /> : action === "START_PREPARING" ? <ChefHat size={16} /> : action === "CONFIRM_DELIVERY" ? <Check size={16} /> : action === "COMPLETE_PICKUP" ? <ShoppingBag size={16} /> : null}
+            {busy ? "Processing…" : actionLabels[action] ?? action}
           </button>
       ))}
       {["preparing", "completed", "cancelled", "rejected"].includes(order.status) && <button className="btn btn-ghost full" onClick={() => onDetails(order)}>View order <ArrowRight size={15} /></button>}

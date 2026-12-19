@@ -201,6 +201,8 @@
 @media(max-width:700px){.gst-choice-grid{grid-template-columns:1fr}.gst-registration-row{align-items:flex-start}.gst-settings{padding:17px}.gst-form>.btn{min-height:42px}}
 
 .order-saving{display:inline-flex;align-items:center;border-radius:5px;padding:5px 7px;background:#f3f5f2;color:#78867d;font-size:9px;font-weight:700;}
+.btn-loading{display:inline-block;width:11px;height:11px;border:2px solid currentColor;border-radius:50%;border-top-color:transparent;animation:btn-spin 0.8s linear infinite;vertical-align:middle;margin-right:6px;}
+@keyframes btn-spin{to{transform:rotate(360deg)}}
 
 /* CSP-compatible workspace loading animation */
 .workspace-loading{padding:60px 20px;color:#6b7280;font-size:14px;text-align:center}

@@ -282,7 +282,14 @@ export default function MerchantApp() {
     const writeOrders = (key: string, result: CachedOrders) => {
       orderCacheRef.current.set(key, result);
       if (orderQueryKey(orderQueryRef.current) === key) {
-        setOrders(result.orders);
+        // Preserve optimistic updates for orders with in-flight actions so a
+        // concurrent change-poll refetch does not revert them to a stale server
+        // status (which makes the accept/mark-ready button flash back).
+        setOrders((current) => result.orders.map((o) =>
+          actionBusyRef.current.has(o.id)
+            ? current.find((local) => local.id === o.id) ?? o
+            : o
+        ));
         setHasMore(result.hasMore);
       }
     };
