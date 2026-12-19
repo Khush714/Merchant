@@ -280,16 +280,15 @@ export default function MerchantApp() {
     // Only the query on screen writes to visible state. Every other result warms
     // the cache, so the first click on another tab is a zero-request render.
     const writeOrders = (key: string, result: CachedOrders) => {
+      // If any order action is in flight, don't overwrite the optimistic state
+      // (or its cache) with potentially stale server data. A concurrent
+      // change-poll refetch would otherwise revert accept/mark-ready back to
+      // the old status, making the button flash back for several seconds.
+      // The action's completion calls revalidateOrders() to reconcile.
+      if (orderQueryKey(orderQueryRef.current) === key && actionBusyRef.current.size > 0) return;
       orderCacheRef.current.set(key, result);
       if (orderQueryKey(orderQueryRef.current) === key) {
-        // Preserve optimistic updates for orders with in-flight actions so a
-        // concurrent change-poll refetch does not revert them to a stale server
-        // status (which makes the accept/mark-ready button flash back).
-        setOrders((current) => result.orders.map((o) =>
-          actionBusyRef.current.has(o.id)
-            ? current.find((local) => local.id === o.id) ?? o
-            : o
-        ));
+        setOrders(result.orders);
         setHasMore(result.hasMore);
       }
     };
@@ -688,7 +687,11 @@ export default function MerchantApp() {
           : cached.orders.filter((o) => o.id !== order.id),
       });
     }
-    if (!demo && !matchesOrderStatus(updated, orderQueryRef.current.status)) {
+    // Keep in-flight orders in the visible state so a concurrent change-poll
+    // refetch (writeOrders) can find and preserve the optimistic status instead
+    // of reverting to stale server data. The filteredOrders memo already hides
+    // the order from tabs whose status filter no longer matches.
+    if (!demo && actionBusyRef.current.size === 0 && !matchesOrderStatus(updated, orderQueryRef.current.status)) {
       setOrders((current) => current.filter((o) => o.id !== order.id));
     }
   }, [demo]);
