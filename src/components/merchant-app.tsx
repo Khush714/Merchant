@@ -1,6 +1,8 @@
 "use client";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+
 import Image from "next/image";
+import { TumptSplash } from "@/components/tumpt-splash";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import Link from "next/link";
 import { ArrowDownRight, ArrowRight, ArrowUpRight, BadgePercent, Bell, BellRing, Bike, BookOpen, CalendarDays, Check, CheckCircle2, ChefHat, ChevronDown, ChevronLeft, ChevronRight, CircleDollarSign, Clock3, CreditCard, Download, ExternalLink, Headphones, HelpCircle, Home, Info, KeyRound, LayoutGrid, Link2, LogOut, Mail, MapPin, Menu as MenuIcon, MoreHorizontal, PackageCheck, Plus, Search, Settings2, ShieldCheck, ShoppingBag, Sparkles, Star, Store, Trash2, Upload, Users, UtensilsCrossed, WifiOff, X } from "lucide-react";
 import { AccountModal, Api401Error, AUTH_EXPIRED_EVENT, api, DecisionModal, FulfilmentModal, MenuModal, ModifierGroupModal, Modal, OfferModal, PasswordModal, SetupModal, type ActionConfirmInput, type MenuInput, type ModifierGroupInput } from "@/components/dialogs";
@@ -11,7 +13,6 @@ import { PaymentCheckoutModal } from "@/components/payment-checkout";
 import { BusinessSettings } from "@/components/business-settings";
 import { FinanceTabs, type EarningsTab } from "@/components/finance-tabs";
 import { ServiceSettings } from "@/components/service-settings";
-import premiumLoaderStyles from "./premium-loader.module.css";
 import { buildAdvancedAnalytics } from "@/lib/analytics-core";
 import { Compliance } from "@/components/compliance";
 import { KotCard } from "@/components/kot-card";
@@ -1062,51 +1063,16 @@ export default function MerchantApp() {
 
   // Render a premium luxury skeleton until the auth session resolves, so the
   // app never flashes sample/demo data before switching to the real workspace.
-  if (!authChecked) {
-    return (
-      <div className="app-shell" style={{ minHeight: "100vh", background: "linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%)" }}>
-        <main className="main-area" style={{ padding: 0, margin: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
-          <header className="topbar app-header" style={{ padding: "24px 20px", borderBottom: "1px solid rgba(226,232,240,0.6)", background: "rgba(255,255,255,0.65)", backdropFilter: "blur(20px)", position: "sticky", top: 0, zIndex: 10, WebkitBackdropFilter: "blur(20px)" }}>
-            <div className="brand header-brand" style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <span className="brand-mark"><UtensilsCrossed size={22} strokeWidth={2.4} style={{ color: "#15803d" }} /></span>
-              <div>
-                <strong style={{ fontSize: "21px", letterSpacing: "-0.025em", color: "#0f172a", fontFamily: "ui-serif, Georgia, Cambria, 'Times New Roman', serif", fontWeight: 600 }}>TUMPT</strong>
-                <small style={{ fontSize: "10px", letterSpacing: "0.2em", textTransform: "uppercase", color: "#94a3b8" }}>PARTNER</small>
-              </div>
-            </div>
-          </header>
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", flex: 1, width: "100%" }}>
-            <div className={premiumLoaderStyles.premiumLoaderWrapper}>
-              <div className={premiumLoaderStyles.premiumLoaderRing}>
-                <div className={premiumLoaderStyles.premiumLoaderCircle}></div>
-                <div className={premiumLoaderStyles.premiumLoaderFill}></div>
-              </div>
-            </div>
-            <div style={{ marginTop: 28, textAlign: "center" }}>
-              <strong style={{ fontSize: "19px", fontWeight: 600, letterSpacing: "-0.02em", color: "#0f172a", fontFamily: "ui-serif, Georgia, Cambria, 'Times New Roman', serif" }}>
-                Loading workspace…
-              </strong>
-              <div style={{ marginTop: 10, fontSize: "13px", letterSpacing: "0.08em", textTransform: "uppercase", color: "#64748b", fontFamily: "ui-sans-serif, system-ui, -apple-system, sans-serif" }}>
-                Preparing your restaurant dashboard
-              </div>
-            </div>
-            <div style={{ marginTop: 40, width: 260, height: 5, background: "#e2e8f0", borderRadius: "3px", overflow: "hidden" }}>
-              <div className={premiumLoaderStyles.premiumShimmerBar} />
-            </div>
-          </div>
-        </main>
-      </div>
-    );
-  }
+  if (!authChecked) return <TumptSplash />;
 
   return <div className="app-shell">
     <main className="main-area"><header className="topbar app-header">
-      <div className="brand header-brand"><span className="brand-mark"><UtensilsCrossed size={20} strokeWidth={2.4} /></span><div><strong>TUMPT</strong><small>TEMPT YOUR TUMMY</small></div></div>
+      <div className="brand header-brand"><div><strong>TUMPT</strong><small>TEMPT YOUR TUMMY</small></div></div>
       <nav className="header-nav" aria-label="Main navigation">{visiblePrimaryNav.map(({ id, label, icon: Icon }) => <button key={id} className={`nav-item header-tab ${page === id ? "active" : ""}`} onClick={() => navigate(id)}><Icon size={17} strokeWidth={page === id ? 2.2 : 1.8} /><span>{label}</span>{id === "orders" && stats.counts.new > 0 && <em>{String(stats.counts.new).padStart(2, "0")}</em>}</button>)}<div className="header-overflow-wrap">{overflowButton}{overflowOpen && <div className="header-overflow" role="group" aria-label={vendor ? "Settings" : "More"}>{overflowItems}</div>}</div></nav>
       <div className="topbar-right"><div className="top-search"><Search size={17} /><input aria-label="Search order number" placeholder="Search orders..." value={search} onChange={(e) => { setSearch(e.target.value); setPage("orders"); setOrderFilter("all"); }} /></div><button className="top-notification" aria-label="Notification settings" onClick={() => setNotificationsOpen(true)}><Bell size={19} /><span /></button><div className="top-divider" /><div className="outlet-switcher"><button className="top-store" aria-expanded={outletMenuOpen} onClick={toggleOutletMenu}><div className="store-avatar small-avatar">{initials(name)}</div><div><strong>{name}</strong><span>{demo ? "Sample workspace" : user?.email}</span></div><ChevronDown size={15} /></button>{outletMenu}</div><button className="icon-button small header-account" aria-label="Account options" onClick={() => demo ? setAccountOpen(true) : vendor ? setProfileOpen(true) : navigate("more")}><MoreHorizontal size={19} /></button></div>
       {overflowOpen && <button className="header-overflow-backdrop" aria-label="Close navigation menu" onClick={() => setOverflowOpen(false)} />}
     </header>
-      <div className="mobile-topbar"><div className="mobile-brand"><span className="brand-mark"><UtensilsCrossed size={18} /></span><strong>TUMPT</strong><small>TEMPT YOUR TUMMY</small></div><div className="mobile-top-actions"><button className="icon-button" aria-label="Notifications" onClick={() => setNotificationsOpen(true)}><Bell size={20} /></button><div className="outlet-switcher"><button className="store-avatar small-avatar avatar-button" aria-label={`Switch outlet, current: ${name}`} aria-expanded={outletMenuOpen} onClick={toggleOutletMenu}><Store size={15} /></button>{outletMenu}</div><button className="store-avatar small-avatar avatar-button" aria-label="Account" onClick={() => demo ? setAccountOpen(true) : setProfileOpen(true)}>{initials(name)}</button></div></div>
+      <div className="mobile-topbar"><div className="mobile-brand"><strong>TUMPT</strong><small>TEMPT YOUR TUMMY</small></div><div className="mobile-top-actions"><button className="icon-button" aria-label="Notifications" onClick={() => setNotificationsOpen(true)}><Bell size={20} /></button><div className="outlet-switcher"><button className="store-avatar small-avatar avatar-button" aria-label={`Switch outlet, current: ${name}`} aria-expanded={outletMenuOpen} onClick={toggleOutletMenu}><Store size={15} /></button>{outletMenu}</div><button className="store-avatar small-avatar avatar-button" aria-label="Account" onClick={() => demo ? setAccountOpen(true) : setProfileOpen(true)}>{initials(name)}</button></div></div>
       {!online && <div className="connection-banner"><WifiOff size={16} /> You’re offline. New orders and changes won’t sync until you reconnect.</div>}
       {online && !demo && linkInvalid && <div className="connection-banner reconnect-banner"><Link2 size={16} /><div><strong>Marketplace connection needs attention.</strong><span>Orders and menu won’t sync until you reconnect. Open Business settings → Marketplace connection and generate a fresh pairing code.</span></div><button onClick={() => navigate("more")}>Open settings</button></div>}
       {online && syncError && !linkInvalid && <div className="connection-banner"><WifiOff size={16} /> {syncError} <button onClick={revalidateOrders}>Retry</button></div>}
