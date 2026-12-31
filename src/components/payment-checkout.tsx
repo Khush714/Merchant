@@ -113,7 +113,7 @@ export function PaymentCheckoutModal({ initialOrderId, orders, onClose, onChange
           key: created.keyId,
           amount: created.amountPaise,
           currency: created.currency,
-          name: "Savour Merchant",
+          name: "TUMPT Merchant",
           description: `Order #${selected.orderNumber}`,
           order_id: created.providerOrderId,
           handler: (response) => void verify({

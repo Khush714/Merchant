@@ -78,7 +78,7 @@ export function PayoutHistoryTab({ payouts, role, demo, onRefresh, notify }: Pay
           <div><h3>Payout history</h3><p>Your bank payouts and settlement transfers.</p></div>
           <span className="settings-icon"><CreditCard size={20} /></span>
         </div>
-        <div className="info-box">Connect your outlet to Savour Marketplace to view payout history.</div>
+        <div className="info-box">Connect your outlet to TUMPT Marketplace to view payout history.</div>
       </section>
     );
   }
@@ -101,7 +101,7 @@ export function PayoutHistoryTab({ payouts, role, demo, onRefresh, notify }: Pay
   return (
     <section className="panel item-report">
       <div className="section-heading">
-        <div><h3>Payout history</h3><p>Payouts are created by Savour Marketplace. You cannot initiate or cancel a payout yourself.</p></div>
+        <div><h3>Payout history</h3><p>Payouts are created by TUMPT Marketplace. You cannot initiate or cancel a payout yourself.</p></div>
         <span className="settings-icon"><CreditCard size={20} /></span>
       </div>
 
@@ -193,7 +193,7 @@ export function PayoutHistoryTab({ payouts, role, demo, onRefresh, notify }: Pay
         <div className="empty-state">
           <span className="empty-state"><CreditCard size={25} /></span>
           <strong>No payouts found</strong>
-          <p>Payouts appear here once Savour Marketplace creates them for your settlement cycle.</p>
+          <p>Payouts appear here once TUMPT Marketplace creates them for your settlement cycle.</p>
         </div>
       ) : (
         <div className="finance-table" style={{ gridTemplateColumns: "100px 120px 140px 120px 100px 1fr" }}>
@@ -236,7 +236,7 @@ export function PayoutHistoryTab({ payouts, role, demo, onRefresh, notify }: Pay
             "Scheduled" means the payout is queued for the next batch. "Processing" means the transfer
             has been sent to the payment provider and awaits confirmation. "Paid" means the provider
             confirmed the funds reached your bank account. "Failed" or "Reversed" means the transfer
-            did not complete and will be retried or corrected by Savour Marketplace.
+            did not complete and will be retried or corrected by TUMPT Marketplace.
           </span>
         </div>
       </div>

@@ -81,7 +81,7 @@ export function PayoutScheduleTab({ schedule, scheduleRequests, balance, role, d
           <div><h3>Payout schedule</h3><p>Your settlement cycle and payout preferences.</p></div>
           <span className="settings-icon"><Wallet size={20} /></span>
         </div>
-        <div className="info-box">Connect your outlet to Savour Marketplace to manage your payout schedule.</div>
+        <div className="info-box">Connect your outlet to TUMPT Marketplace to manage your payout schedule.</div>
       </section>
     );
   }
@@ -89,7 +89,7 @@ export function PayoutScheduleTab({ schedule, scheduleRequests, balance, role, d
   return (
     <section className="panel item-report">
       <div className="section-heading">
-        <div><h3>Payout schedule</h3><p>How often Savour settles your earnings to your bank account.</p></div>
+        <div><h3>Payout schedule</h3><p>How often TUMPT settles your earnings to your bank account.</p></div>
         <span className="settings-icon"><Wallet size={20} /></span>
       </div>
 

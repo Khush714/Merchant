@@ -20,7 +20,7 @@ function ResetPasswordForm() {
   return <main className="account-page"><section className="account-card">
     <h1>{done ? "Password updated" : "Choose a new password"}</h1>
     {done ? <><p>Your password has been changed and other devices have been signed out.</p><Link className="btn btn-primary full large" href="/">Go to workspace</Link></> : <form onSubmit={submit} className="form-stack">
-      <p className="dialog-copy">Enter a new password for your Savour Partner account. This link expires in 30 minutes and can only be used once.</p>
+      <p className="dialog-copy">Enter a new password for your TUMPT Partner account. This link expires in 30 minutes and can only be used once.</p>
       <label>New password<input type="password" autoComplete="new-password" required minLength={8} maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 8 characters" /></label>
       <label>Confirm new password<input type="password" autoComplete="new-password" required minLength={8} maxLength={128} value={confirm} onChange={(e) => setConfirm(e.target.value)} /></label>
       {!token && <p className="form-error">This reset link is missing its token.</p>}

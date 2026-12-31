@@ -95,12 +95,12 @@ export const PAYOUT_STATUSES: readonly PayoutStatus[] = ["not_configured", "pend
 export const INVOICE_STATUSES: readonly InvoiceStatus[] = ["issued", "proforma", "cancelled", "void"];
 
 export const COMPLIANCE_AGREEMENT_VERSION = "2026-11-01";
-export const COMPLIANCE_AGREEMENT_TITLE = "Savour Merchant Compliance and Payout Agreement";
+export const COMPLIANCE_AGREEMENT_TITLE = "TUMPT Merchant Compliance and Payout Agreement";
 export const COMPLIANCE_AGREEMENT_EFFECTIVE_AT = "2026-11-01T00:00:00.000Z";
 export const COMPLIANCE_AGREEMENT_BODY = [
   "This agreement explains how merchant compliance records and payout details are handled.",
   "You confirm that the registration details and documents you provide are your own and accurate.",
-  "Savour checks only file format, expiry and basic document metadata. Submission is not verification.",
+  "TUMPT checks only file format, expiry and basic document metadata. Submission is not verification.",
   "Missing compliance items are advisory and do not by themselves block orders or payouts.",
   "Bank and UPI payout details are submitted directly to the Marketplace, which remains authoritative.",
   "The Merchant App stores only a masked payout label and a Marketplace reference, never raw account details.",

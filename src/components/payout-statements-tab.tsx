@@ -46,7 +46,7 @@ export function PayoutStatementsTab({ statements, role, demo, onRefresh, notify 
           <div><h3>Financial statements</h3><p>Downloadable settlement statements for closed periods.</p></div>
           <span className="settings-icon"><FileText size={20} /></span>
         </div>
-        <div className="info-box">Connect your outlet to Savour Marketplace to view statements.</div>
+        <div className="info-box">Connect your outlet to TUMPT Marketplace to view statements.</div>
       </section>
     );
   }

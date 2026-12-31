@@ -67,7 +67,7 @@ export function PayoutReconciliationTab({ recon, role, demo, onRefresh, notify }
           <div><h3>Settlement verification</h3><p>Reconciliation between your settlements and payouts.</p></div>
           <span className="settings-icon"><AlertTriangle size={20} /></span>
         </div>
-        <div className="info-box">Connect your outlet to Savour Marketplace to view reconciliation results.</div>
+        <div className="info-box">Connect your outlet to TUMPT Marketplace to view reconciliation results.</div>
       </section>
     );
   }

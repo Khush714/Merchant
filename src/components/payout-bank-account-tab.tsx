@@ -89,7 +89,7 @@ export function PayoutBankAccountTab({ role, demo, onRefresh, notify }: BankAcco
           <div><h3>Bank account & payout method</h3><p>Where your payouts are sent.</p></div>
           <span className="settings-icon"><Wallet size={20} /></span>
         </div>
-        <div className="info-box">Connect your outlet to Savour Marketplace to manage your payout account.</div>
+        <div className="info-box">Connect your outlet to TUMPT Marketplace to manage your payout account.</div>
       </section>
     );
   }
@@ -113,7 +113,7 @@ export function PayoutBankAccountTab({ role, demo, onRefresh, notify }: BankAcco
   return (
     <section className="panel item-report">
       <div className="section-heading">
-        <div><h3>Bank account & payout method</h3><p>Payouts are sent to the account verified in Savour Marketplace. Raw account details are never stored in this app.</p></div>
+        <div><h3>Bank account & payout method</h3><p>Payouts are sent to the account verified in TUMPT Marketplace. Raw account details are never stored in this app.</p></div>
         <span className="settings-icon"><Wallet size={20} /></span>
       </div>
 
@@ -159,7 +159,7 @@ export function PayoutBankAccountTab({ role, demo, onRefresh, notify }: BankAcco
         <div>
           <strong>Where payout details live</strong>
           <span>
-            Your full bank account number, IFSC and UPI ID are managed in Savour Marketplace.
+            Your full bank account number, IFSC and UPI ID are managed in TUMPT Marketplace.
             This app only shows the masked reference and verification status synced from Marketplace.
             To change your payout account, use the form below and the request will be forwarded to Marketplace.
           </span>

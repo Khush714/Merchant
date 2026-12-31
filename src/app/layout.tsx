@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Savour Partner | Your business, in good hands",
+  title: "TUMPT | Tempt Your Tummy",
   description: "A thoughtful workspace for food businesses to manage marketplace orders, menus and more.",
 
 };

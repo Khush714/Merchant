@@ -58,14 +58,14 @@ export async function sendAccountEmail(to: string, subject: string, text: string
 
 export function sendVerificationEmail(request: NextRequest, to: string, token: string) {
   const link = accountLink(request, "/verify-email", token);
-  const text = `Verify your Savour Partner email\n\nOpen this link within 24 hours to confirm your address:\n${link}\n\nIf you didn’t create this account, you can ignore this email.`;
-  const html = `<p>Verify your Savour Partner email.</p><p>Open this link within 24 hours to confirm your address:</p><p><a href="${escapeHtml(link)}">Verify email</a></p><p>If you didn’t create this account, you can ignore this email.</p>`;
-  return sendAccountEmail(to, "Verify your Savour Partner email", text, html);
+  const text = `Verify your TUMPT Partner email\n\nOpen this link within 24 hours to confirm your address:\n${link}\n\nIf you didn’t create this account, you can ignore this email.`;
+  const html = `<p>Verify your TUMPT Partner email.</p><p>Open this link within 24 hours to confirm your address:</p><p><a href="${escapeHtml(link)}">Verify email</a></p><p>If you didn’t create this account, you can ignore this email.</p>`;
+  return sendAccountEmail(to, "Verify your TUMPT Partner email", text, html);
 }
 
 export function sendPasswordResetEmail(request: NextRequest, to: string, token: string) {
   const link = accountLink(request, "/reset-password", token);
-  const text = `Reset your Savour Partner password\n\nOpen this link within 30 minutes to choose a new password:\n${link}\n\nIf you didn’t request this, you can ignore this email and your password will stay unchanged.`;
-  const html = `<p>Reset your Savour Partner password.</p><p>Open this link within 30 minutes to choose a new password:</p><p><a href="${escapeHtml(link)}">Reset password</a></p><p>If you didn’t request this, you can ignore this email and your password will stay unchanged.</p>`;
-  return sendAccountEmail(to, "Reset your Savour Partner password", text, html);
+  const text = `Reset your TUMPT Partner password\n\nOpen this link within 30 minutes to choose a new password:\n${link}\n\nIf you didn’t request this, you can ignore this email and your password will stay unchanged.`;
+  const html = `<p>Reset your TUMPT Partner password.</p><p>Open this link within 30 minutes to choose a new password:</p><p><a href="${escapeHtml(link)}">Reset password</a></p><p>If you didn’t request this, you can ignore this email and your password will stay unchanged.</p>`;
+  return sendAccountEmail(to, "Reset your TUMPT Partner password", text, html);
 }

@@ -3,7 +3,7 @@ export default function Loading() {
     <main className="content-wrap" role="status" aria-live="polite">
       <div className="page-intro">
         <div>
-          <div className="eyebrow">SAVOUR PARTNER</div>
+          <div className="eyebrow">TUMPT</div>
           <h1>Loading your workspace…</h1>
         </div>
       </div>

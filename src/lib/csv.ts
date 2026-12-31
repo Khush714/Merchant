@@ -34,5 +34,5 @@ export function paiseDecimal(value: number): string {
 
 export function exportFilename(kind: "revenue" | "settlements", from: string | null, to: string | null, now = new Date()): string {
   const period = from && to ? `${from}-to-${to}` : now.toISOString().slice(0, 10);
-  return `savour-${kind}-${period.replace(SAFE_FILENAME, "-")}.csv`;
+  return `tumpt-${kind}-${period.replace(SAFE_FILENAME, "-")}.csv`;
 }

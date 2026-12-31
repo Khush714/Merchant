@@ -32,7 +32,7 @@ export function PayoutBalanceTab({ balance, role, demo, onRefresh, notify }: Bal
           <div><h3>Restaurant balance</h3><p>Your available earnings across settlement stages.</p></div>
           <span className="settings-icon"><Wallet size={20} /></span>
         </div>
-        <div className="info-box">Connect your outlet to Savour Marketplace to view your balance.</div>
+        <div className="info-box">Connect your outlet to TUMPT Marketplace to view your balance.</div>
       </section>
     );
   }

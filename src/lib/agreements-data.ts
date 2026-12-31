@@ -290,7 +290,7 @@ export async function getSignedPdf(businessId: string): Promise<{ bytes: Uint8Ar
   if (!row || !row.signedPdf) return null;
   return {
     bytes: Uint8Array.from(Buffer.from(row.signedPdf, "base64")),
-    fileName: `savour-agreement-${(row.restaurantName || "partner").replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 60)}.pdf`,
+    fileName: `tumpt-agreement-${(row.restaurantName || "partner").replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 60)}.pdf`,
     hash: row.signedPdfHash,
     contentType: "application/pdf",
   };

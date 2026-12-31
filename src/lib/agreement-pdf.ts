@@ -1,5 +1,5 @@
 /**
- * PDF builder for the Savour Restaurant Partner Agreement using pdf-lib (MIT,
+ * PDF builder for the TUMPT Restaurant Partner Agreement using pdf-lib (MIT,
  * pure JS, runs in Next.js API routes — no paid service).
  *
  * Renders AGREEMENT_BLOCKS plus per-restaurant details into a multi-page A4 PDF,
@@ -83,7 +83,7 @@ async function drawTextWrapped({
 }
 
 function headerText(page: any, font: any, pageNumber: number, y: number) {
-  page.drawText("SAVOUR", { x: MARGIN_X, y, size: SMALL_SIZE, font, color: rgb(0.2, 0.2, 0.2) });
+  page.drawText("TUMPT", { x: MARGIN_X, y, size: SMALL_SIZE, font, color: rgb(0.2, 0.2, 0.2) });
   page.drawText("RESTAURANT MARKETPLACE | PARTNER DOCUMENT", {
     x: MARGIN_X + 55,
     y,
@@ -91,7 +91,7 @@ function headerText(page: any, font: any, pageNumber: number, y: number) {
     font,
     color: rgb(0.2, 0.2, 0.2),
   });
-  const right = `SAVOUR • RESTAURANT PARTNER AGREEMENT • VERSION 1.0   Page ${pageNumber}`;
+  const right = `TUMPT • RESTAURANT PARTNER AGREEMENT • VERSION 1.0   Page ${pageNumber}`;
   page.drawText(right, {
     x: PAGE[0] - MARGIN_X - font.widthOfTextAtSize(right, SMALL_SIZE),
     y,
@@ -132,7 +132,7 @@ export async function buildAgreementPdf(details: AgreementDetails, contentHash: 
     `Effective date: ${details.effectiveDate}`,
     `Operating territory: Bharuch, Gujarat (initial)  Version 1.0`,
     "",
-    `Marketplace Operator — Legal name: Savour (trading/platform name)`,
+    `Marketplace Operator — Legal name: TUMPT (trading/platform name)`,
     `Restaurant Partner — Legal/business name: ${details.restaurantName}`,
     `Owner / authorised signatory: ${details.ownerName}`,
     `Restaurant address: ${details.businessAddress}`,
@@ -189,7 +189,7 @@ export async function buildAgreementPdf(details: AgreementDetails, contentHash: 
 
 export function agreementFileName(details: AgreementDetails): string {
   const safe = (details.restaurantName || "agreement").replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 60) || "agreement";
-  return `savour-agreement-${safe}.pdf`;
+  return `tumpt-agreement-${safe}.pdf`;
 }
 
 export async function agreementHash(pdfBytes: Uint8Array): Promise<string> {

@@ -27,7 +27,7 @@ export function MenuImportModal({ onClose, onApplied }: { onClose: () => void; o
     const url = URL.createObjectURL(new Blob([menuImportTemplate()], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = "savour-menu-import-template.csv";
+    link.download = "tumpt-menu-import-template.csv";
     document.body.appendChild(link);
     link.click();
     link.remove();
