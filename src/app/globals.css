@@ -247,3 +247,24 @@
     min-width: 820px;
   }
 }
+
+/* Earnings tabs: mobile horizontal scrolling */
+@media(max-width:700px) {
+  .content-wrap { min-width: 0; }
+  .earnings-tabs {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    flex-wrap: nowrap;
+    gap: 18px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .earnings-tabs::-webkit-scrollbar { display: none; }
+  .earnings-tabs > button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+}
